@@ -13,9 +13,13 @@
       "permissions": [
         "INTERNET",
         "CAMERA",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ],
-      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "predictiveBackGestureEnabled": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -56,7 +60,15 @@
       "expo-notifications"
     ],
     "extra": {
-      "apiBaseUrl": "https://outway-production.up.railway.app"
+      "apiBaseUrl": "https://outway-production.up.railway.app",
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "c2cdae7d-293a-4998-a78a-04b9b9b5abf8"
+      }
     }
   }
 }
