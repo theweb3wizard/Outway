@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "ExitCheck",
-    "slug": "exitcheck-seeker",
+    "name": "Outway",
+    "slug": "outway-seeker",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "scheme": "exitcheck",
+    "scheme": "outway",
     "icon": "./assets/icon.png",
     "android": {
-      "package": "app.exitcheck.mobile",
+      "package": "app.outway.mobile",
       "versionCode": 1,
       "permissions": [
         "INTERNET",
@@ -38,7 +38,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "ExitCheck uses the camera only when you choose to scan a token QR code."
+          "cameraPermission": "Outway uses the camera only when you choose to scan a token QR code."
         }
       ],
       [

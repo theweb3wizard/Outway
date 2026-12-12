@@ -2,6 +2,16 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const WATCH_KEY = '@exitcheck/watches-v1';
 const ACTIVITY_KEY = '@exitcheck/activity-v1';
+const ONBOARDING_KEY = '@outway/onboarding-v1';
+
+export async function hasSeenOnboarding(): Promise<boolean> {
+  try { return (await AsyncStorage.getItem(ONBOARDING_KEY)) === '1'; }
+  catch { return false; }
+}
+export async function markOnboardingSeen() {
+  try { await AsyncStorage.setItem(ONBOARDING_KEY, '1'); }
+  catch { /* ignore storage errors */ }
+}
 
 export type LocalWatch = {
   id: string; mint: string; name: string; symbol: string; addedAt: string; paused: boolean;

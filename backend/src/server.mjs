@@ -5,7 +5,7 @@ import { listWatchesForWallet, upsertWatchForWallet, updateWatchForWallet, delet
 import { decodeBase58, isSolanaAddress } from '../../shared/solana-address.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
-const APP_ORIGIN = process.env.APP_ORIGIN || 'https://exitcheck.app';
+const APP_ORIGIN = process.env.APP_ORIGIN || 'https://outway.app';
 const nonceStore = new Map();
 const rateLimits = new Map();
 const MAX_BODY_BYTES = 32 * 1024;
@@ -122,14 +122,14 @@ const server = http.createServer(async (req, res) => {
       const nonce = randomBytes(24).toString('base64url');
       const expiresAt = Date.now() + 5 * 60 * 1000;
       const message = [
-        'ExitCheck — Enable synced watch ownership',
+        'Outway — Enable synced watch ownership',
         `App origin: ${APP_ORIGIN}`,
         `Wallet: ${walletAddress}`,
         'Network: solana:mainnet',
         `Nonce: ${nonce}`,
         `Issued: ${new Date().toISOString()}`,
         `Expires: ${new Date(expiresAt).toISOString()}`,
-        'Purpose: Prove control of this public wallet address to associate it with optional ExitCheck watch settings.',
+        'Purpose: Prove control of this public wallet address to associate it with optional Outway watch settings.',
         'This signature does not authorize a transaction or transfer funds.',
       ].join('\n');
       for (const [oldNonce, oldRecord] of nonceStore) { if (oldRecord.expiresAt < Date.now()) nonceStore.delete(oldNonce); }
@@ -209,7 +209,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  process.stdout.write(`ExitCheck API listening on http://0.0.0.0:${PORT}\n`);
+  process.stdout.write(`Outway API listening on http://0.0.0.0:${PORT}\n`);
 });
 
 if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_WATCH_POLL !== '1') {

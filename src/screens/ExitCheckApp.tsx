@@ -17,7 +17,10 @@ import {
   api, type Portfolio, type Quote, type SwapExecuteResult, type SyncedWatch,
   type TokenEvidence, type TopPool, type WatchObservation,
 } from '../api/client';
-import { addActivity, addWatch, readActivity, readWatches, saveWatches, type ActivityItem, type LocalWatch } from '../storage/localStore';
+import {
+  addActivity, addWatch, hasSeenOnboarding, markOnboardingSeen, readActivity, readWatches, saveWatches,
+  type ActivityItem, type LocalWatch,
+} from '../storage/localStore';
 import { SOL_MINT, theme, USDC_MINT } from '../theme';
 
 type WatchSession = { walletAddress: string; sessionToken: string };
@@ -105,6 +108,7 @@ export default function ExitCheckApp() {
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const [swapDraft, setSwapDraft] = useState<SwapDraft | null>(null);
   const [scanVisible, setScanVisible] = useState(false);
+  const [onboardingVisible, setOnboardingVisible] = useState(false);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const screenTransition = useRef(new Animated.Value(1)).current;
@@ -116,8 +120,12 @@ export default function ExitCheckApp() {
 
   useEffect(() => {
     let mounted = true;
-    Promise.all([readWatches(), readActivity()]).then(([savedWatches, savedActivity]) => {
-      if (mounted) { setWatches(savedWatches); setActivity(savedActivity); }
+    Promise.all([readWatches(), readActivity(), hasSeenOnboarding()]).then(([savedWatches, savedActivity, seen]) => {
+      if (mounted) {
+        setWatches(savedWatches);
+        setActivity(savedActivity);
+        if (!seen) setOnboardingVisible(true);
+      }
     });
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const mint = response.notification.request.content.data?.mint;
@@ -225,10 +233,15 @@ export default function ExitCheckApp() {
     showToast('Mint captured. Review the address before checking.');
   }, [showToast]);
 
+  const closeOnboarding = useCallback(() => {
+    setOnboardingVisible(false);
+    markOnboardingSeen();
+  }, []);
+
   return (
     <View style={styles.appRoot}>
       <View style={styles.statusBarFill} />
-      <Header onOpenScan={() => setScanVisible(true)} />
+      <Header onOpenScan={() => setScanVisible(true)} onOpenOnboarding={() => setOnboardingVisible(true)} />
       <Animated.View style={[styles.screenArea, { opacity: screenTransition, transform: [{ translateY: screenTransition.interpolate({ inputRange: [0.6, 1], outputRange: [7, 0] }) }] }]}>
         {activeTab === 'check' && <CheckScreen onAddWatch={onAddWatch} onAddActivity={onAddActivity} onReviewSwap={setSwapDraft} showToast={showToast} />}
         {activeTab === 'positions' && <PositionsScreen watchSession={watchSession} onVerifiedSession={onVerifiedSession} onReviewSwap={setSwapDraft} showToast={showToast} />}
@@ -252,20 +265,26 @@ export default function ExitCheckApp() {
       {!!toast && <View pointerEvents="none" style={styles.toast}><Text style={styles.toastText}>{toast}</Text></View>}
       <ScannerModal visible={scanVisible} onClose={() => setScanVisible(false)} onScanned={onScanned} />
       <ReviewSwapModal draft={swapDraft} onClose={() => setSwapDraft(null)} onAddActivity={onAddActivity} showToast={showToast} />
+      <OnboardingModal visible={onboardingVisible} onClose={closeOnboarding} onGoPositions={() => { closeOnboarding(); setActiveTab('positions'); }} />
     </View>
   );
 }
 
-function Header({ onOpenScan }: { onOpenScan: () => void }) {
+function Header({ onOpenScan, onOpenOnboarding }: { onOpenScan: () => void; onOpenOnboarding: () => void }) {
   return (
     <View style={styles.header}>
       <View style={styles.brandRow}>
-        <LinearGradient colors={['#D7FC89', '#91BE44']} style={styles.brandMark}><Text style={styles.brandMarkText}>E</Text></LinearGradient>
-        <View><Text style={styles.brandName}>EXITCHECK</Text><Text style={styles.brandSub}>SOLANA DECISION LAYER</Text></View>
+        <LinearGradient colors={['#D7FC89', '#91BE44']} style={styles.brandMark}><Text style={styles.brandMarkText}>O</Text></LinearGradient>
+        <View><Text style={styles.brandName}>OUTWAY</Text><Text style={styles.brandSub}>SOLANA EXIT LAYER</Text></View>
       </View>
-      <Pressable onPress={onOpenScan} style={styles.scanHeaderButton} accessibilityRole="button" accessibilityLabel="Scan token QR code">
-        <Text style={styles.scanHeaderIcon}>▦</Text><Text style={styles.scanHeaderText}>SCAN</Text>
-      </Pressable>
+      <View style={styles.headerRight}>
+        <Pressable onPress={onOpenOnboarding} style={styles.helpHeaderButton} accessibilityRole="button" accessibilityLabel="How Outway works">
+          <Text style={styles.helpHeaderText}>?</Text>
+        </Pressable>
+        <Pressable onPress={onOpenScan} style={styles.scanHeaderButton} accessibilityRole="button" accessibilityLabel="Scan token QR code">
+          <Text style={styles.scanHeaderIcon}>▦</Text><Text style={styles.scanHeaderText}>SCAN</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -341,7 +360,7 @@ function CheckScreen({ onAddWatch, onAddActivity, onReviewSwap, showToast }: {
 
   const runRehearsal = useCallback(async () => {
     if (!token || token.chain.decimals === null && token.market.decimals === null) {
-      setQuoteError('Token decimals are unavailable, so ExitCheck cannot safely size this request.'); return;
+      setQuoteError('Token decimals are unavailable, so Outway cannot safely size this request.'); return;
     }
     const tokenDecimals = token.chain.decimals ?? token.market.decimals ?? 0;
     const fundingMint = fundingAsset === 'SOL' ? SOL_MINT : USDC_MINT;
@@ -461,7 +480,7 @@ function CheckScreen({ onAddWatch, onAddActivity, onReviewSwap, showToast }: {
 
           <Panel style={styles.quotePanel}>
             <View style={styles.sectionHeadRow}><View><Text style={styles.panelEyebrow}>03 — AMOUNT-SPECIFIC ROUTE</Text><Text style={styles.panelTitle}>Rehearse a buy</Text></View><StatusPill label="QUOTE ONLY" tone="neutral" /></View>
-            <Text style={styles.helperText}>Choose SOL or USDC and an exact amount. ExitCheck requests a buy quote, then a separate reverse quote for the exact token amount returned.</Text>
+            <Text style={styles.helperText}>Choose SOL or USDC and an exact amount. Outway requests a buy quote, then a separate reverse quote for the exact token amount returned.</Text>
             <View style={styles.fundingToggleRow}>
               {(['SOL', 'USDC'] as const).map((asset) => (
                 <Pressable key={asset} onPress={() => { setFundingAsset(asset); setRoundTrip(null); setQuoteError(''); }} style={[styles.fundingChip, fundingAsset === asset && styles.fundingChipActive]}>
@@ -635,7 +654,7 @@ function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showTo
         <Panel style={styles.walletConnectCard}>
           <View style={styles.walletGlyph}><Text style={styles.walletGlyphText}>◈</Text></View>
           <Text style={styles.walletTitle}>Connect your Solana wallet</Text>
-          <Text style={styles.walletDescription}>ExitCheck reads your public address and supported token accounts. Connection does not give the app custody or permission to move funds.</Text>
+          <Text style={styles.walletDescription}>Outway reads your public address and supported token accounts. Connection does not give the app custody or permission to move funds.</Text>
           <Pressable onPress={connectWallet} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Connect with MWA  ↗</Text></Pressable>
           <Text style={styles.mutedCenter}>Works with an MWA-compatible wallet on Android. A custom development build is required.</Text>
         </Panel>
@@ -903,7 +922,7 @@ function ReviewSwapModal({ draft, onClose, onAddActivity, showToast }: {
             <EvidenceRow label="Estimated output" value={draft.estimatedOutLabel} tone="good" />
             <EvidenceRow label="Route provider" value="Jupiter Swap API V2" />
           </View>
-          <Text style={styles.disclaimerText}>A fresh transaction is built for your wallet to inspect and sign. ExitCheck never signs or retries automatically.</Text>
+          <Text style={styles.disclaimerText}>A fresh transaction is built for your wallet to inspect and sign. Outway never signs or retries automatically.</Text>
 
           {stage === 'ordering' && <LoadingCard label="Assembling fresh Jupiter V2 order…" compact />}
           {stage === 'signing' && <LoadingCard label="Waiting for approval in your wallet…" compact />}
@@ -965,6 +984,35 @@ function ScannerModal({ visible, onClose, onScanned }: { visible: boolean; onClo
   );
 }
 
+function OnboardingModal({ visible, onClose, onGoPositions }: { visible: boolean; onClose: () => void; onGoPositions: () => void }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <View style={styles.sectionHeadRow}>
+            <View style={styles.brandRow}>
+              <LinearGradient colors={['#D7FC89', '#91BE44']} style={styles.brandMark}><Text style={styles.brandMarkText}>O</Text></LinearGradient>
+              <View><Text style={styles.brandName}>OUTWAY</Text><Text style={styles.brandSub}>SOLANA EXIT LAYER</Text></View>
+            </View>
+            <Pressable onPress={onClose}><Text style={styles.scannerClose}>SKIP ×</Text></Pressable>
+          </View>
+          <Text style={styles.panelTitle}>Know your way out before you go in.</Text>
+          <Text style={styles.helperText}>Names and tickers can be copied. Outway pairs exact-mint chain facts, CoinGecko pool depth, and amount-specific Jupiter quotes.</Text>
+          <View style={styles.onboardingSteps}>
+            <View style={styles.onboardingStep}><Text style={styles.onboardingNum}>01</Text><View style={styles.onboardingBody}><Text style={styles.onboardingTitle}>Check any mint (no wallet needed)</Text><Text style={styles.helperText}>Paste or scan a Solana mint to see pool age, liquidity, authorities, and buy/reverse quotes.</Text></View></View>
+            <View style={styles.onboardingStep}><Text style={styles.onboardingNum}>02</Text><View style={styles.onboardingBody}><Text style={styles.onboardingTitle}>Watch & get threshold alerts</Text><Text style={styles.helperText}>Connect via MWA and sign a message to sync reserve/price drop push alerts.</Text></View></View>
+            <View style={styles.onboardingStep}><Text style={styles.onboardingNum}>03</Text><View style={styles.onboardingBody}><Text style={styles.onboardingTitle}>Act deliberately</Text><Text style={styles.helperText}>Review 25%/50%/100% exit quotes and approve swaps directly in your wallet.</Text></View></View>
+          </View>
+          <View style={styles.inputActions}>
+            <Pressable onPress={onGoPositions} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Connect wallet</Text></Pressable>
+            <Pressable onPress={onClose} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Start checking  →</Text></Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function ScreenTitle({ eyebrow, title, subtitle }: { eyebrow: string; title: string; subtitle: string }) {
   return <View style={styles.screenTitleWrap}><Text style={styles.panelEyebrow}>{eyebrow}</Text><Text style={styles.screenTitle}>{title}</Text><Text style={styles.screenSubtitle}>{subtitle}</Text></View>;
 }
@@ -997,6 +1045,14 @@ const styles = StyleSheet.create({
   brandSub: { color: theme.subtle, fontSize: 8, letterSpacing: 1.2, marginTop: 3 },
   scanHeaderButton: { flexDirection: 'row', gap: 7, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border },
   scanHeaderIcon: { color: theme.accent, fontSize: 15 }, scanHeaderText: { color: theme.text, fontSize: 9, letterSpacing: 1.3, fontWeight: '800' },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  helpHeaderButton: { width: 34, height: 34, borderRadius: 10, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, alignItems: 'center', justifyContent: 'center' },
+  helpHeaderText: { color: theme.muted, fontSize: 13, fontWeight: '800' },
+  onboardingSteps: { gap: 10, marginVertical: 4 },
+  onboardingStep: { flexDirection: 'row', gap: 11, backgroundColor: '#0B1118', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: theme.border },
+  onboardingNum: { color: theme.accent, fontSize: 11, fontWeight: '900', marginTop: 2 },
+  onboardingBody: { flex: 1, gap: 3 },
+  onboardingTitle: { color: theme.text, fontSize: 12, fontWeight: '800' },
   screenArea: { flex: 1 }, scroll: { flex: 1 }, scrollContent: { paddingHorizontal: 18, paddingTop: 23, paddingBottom: 30, gap: 14 },
   heroTopline: { flexDirection: 'row', alignItems: 'center', marginBottom: 14, gap: 7 }, liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.accent },
   eyebrow: { color: theme.accent, fontSize: 9, letterSpacing: 1.9, fontWeight: '800' }, eyebrowRight: { marginLeft: 'auto', color: theme.subtle, fontSize: 9, letterSpacing: 1.2 },

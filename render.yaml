@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: outway-api
+    runtime: node
+    plan: free
+    buildCommand: echo "No build step required for native Node HTTP backend"
+    startCommand: node backend/src/server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: 8787
+      - key: NODE_ENV
+        value: production
+      - key: COINGECKO_API_BASE_URL
+        value: https://pro-api.coingecko.com/api/v3
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: JUPITER_API_KEY
+        sync: false
+      - key: SOLANA_RPC_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_ORIGIN
+        value: https://outway.app
+      - key: CORS_ORIGIN
+        value: "*"

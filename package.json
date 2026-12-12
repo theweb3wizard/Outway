@@ -1,5 +1,5 @@
 {
-  "name": "exitcheck-seeker",
+  "name": "outway-seeker",
   "scripts": {
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
@@ -14,12 +14,13 @@
     "lint": "expo lint --fix",
     "lint:check": "expo lint",
     "start": "expo start --dev-client",
+    "start:backend": "node backend/src/server.mjs",
     "test:domain": "node --test backend/tests/*.test.mjs",
     "test": "npm run test:domain",
     "typecheck": "tsc --noEmit",
     "web": "expo start --web"
   },
-  "displayName": "ExitCheck",
+  "displayName": "Outway",
   "description": "Seeker-native Solana token check and exit rehearsal companion built on the official Solana Mobile Expo Kit Wallet template.",
   "usecase": "Mobile",
   "keywords": [
