@@ -5,7 +5,7 @@ const JUPITER_ORDER_URL = 'https://api.jup.ag/swap/v2/order';
 const JUPITER_EXECUTE_URL = 'https://api.jup.ag/swap/v2/execute';
 const SUPPORTED_TOKEN_PROGRAMS = new Set([
   'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
-  'TokenzQdBNbLqP5VEhdkAS6EPFhWeWmKx6JH8f6v7n',
+  'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
 ]);
 
 async function readJson(response) {
@@ -67,7 +67,7 @@ export async function getTokenEvidence(mint, { env = process.env, fetchImpl = fe
     } else {
       const bytes = Buffer.from(account.data?.[0] || '', 'base64');
       const supportedProgram = SUPPORTED_TOKEN_PROGRAMS.has(account.owner);
-      const mintLayout = bytes.length === 82 || (account.owner === 'TokenzQdBNbLqP5VEhdkAS6EPFhWeWmKx6JH8f6v7n' && bytes.length > 82 && bytes.readUInt8(82) === 1);
+      const mintLayout = bytes.length === 82 || (account.owner === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' && bytes.length > 82 && bytes.readUInt8(82) === 1);
       const option = (offset) => bytes.length >= offset + 4 && bytes.readUInt32LE(offset) === 1;
       chain = {
         status: !supportedProgram || !mintLayout ? 'unsupported' : 'available',
@@ -293,7 +293,7 @@ export async function getPortfolio(walletAddress, { env = process.env, fetchImpl
   const rpcUrl = env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
   const programs = [
     'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
-    'TokenzQdBNbLqP5VEhdkAS6EPFhWeWmKx6JH8f6v7n',
+    'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
   ];
   const fetches = [
     fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 'exitcheck-sol', method: 'getBalance', params: [walletAddress, { commitment: 'confirmed' }] }), signal: AbortSignal.timeout(12000) }),

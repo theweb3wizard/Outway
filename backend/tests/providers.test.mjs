@@ -112,7 +112,7 @@ test('portfolio retains successful token-program data when the other program que
     const body = JSON.parse(options.body);
     if (body.method === 'getBalance') return jsonResponse({ result: { value: 900000000 } });
     const programId = body.params[1].programId;
-    if (programId === 'TokenzQdBNbLqP5VEhdkAS6EPFhWeWmKx6JH8f6v7n') return jsonResponse({ error: { message: 'Token-2022 unavailable' } }, 503);
+    if (programId === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') return jsonResponse({ error: { message: 'Token-2022 unavailable' } }, 503);
     return jsonResponse({ result: { value: [{ pubkey: 'classic-account', account: { owner: programId, data: { parsed: { info: { mint: MINT, tokenAmount: { amount: '10', decimals: 0, uiAmountString: '10' } } } } } }] } });
   };
   const portfolio = await getPortfolio(WALLET, { env: { SOLANA_RPC_URL: 'https://rpc.test' }, fetchImpl });

@@ -518,7 +518,7 @@ function CheckScreen({ onAddWatch, onAddActivity, onReviewSwap, showToast }: {
           </Pressable>
         </>
       )}
-      <View style={styles.bottomNote}><Text style={styles.bottomNoteMark}>EX</Text><Text style={styles.bottomNoteText}>Evidence, not verdicts. Estimates, not promises.</Text></View>
+      <View style={styles.bottomNote}><Text style={styles.bottomNoteMark}>OW</Text><Text style={styles.bottomNoteText}>Evidence, not verdicts. Estimates, not promises.</Text></View>
     </ScrollView>
   );
 }
@@ -685,7 +685,7 @@ function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showTo
         </>
       )}
       {!!walletError && <InlineMessage tone="danger" text={walletError} />}
-      <View style={styles.bottomNote}><Text style={styles.bottomNoteMark}>EX</Text><Text style={styles.bottomNoteText}>Holdings may be incomplete. No private keys or seed phrases are requested.</Text></View>
+      <View style={styles.bottomNote}><Text style={styles.bottomNoteMark}>OW</Text><Text style={styles.bottomNoteText}>Holdings may be incomplete. No private keys or seed phrases are requested.</Text></View>
     </ScrollView>
   );
 }
@@ -960,7 +960,7 @@ function ActivityScreen({ items }: { items: ActivityItem[] }) {
       {items.length ? items.map((item) => (
         <View key={item.id} style={styles.activityRow}><View style={styles.activityIcon}><Text style={styles.activityIconText}>{item.type === 'check' ? '⌕' : '↗'}</Text></View><View style={styles.activityMain}><Text style={styles.activityTitle}>{item.title}</Text><Text style={styles.activityDetail}>{item.detail}</Text><Text style={styles.activityTime}>{timeAgo(item.createdAt)}</Text></View><StatusPill label={item.status.replaceAll('_', ' ').toUpperCase()} tone={item.status === 'available' || item.status === 'quote_available' ? 'good' : 'warn'} /></View>
       )) : <EmptyState title="Nothing recorded yet" body="Your next mint check or quote rehearsal will appear here. This history is stored locally on this device." />}
-      <View style={styles.bottomNote}><Text style={styles.bottomNoteMark}>EX</Text><Text style={styles.bottomNoteText}>A quote is an observation, not an execution.</Text></View>
+      <View style={styles.bottomNote}><Text style={styles.bottomNoteMark}>OW</Text><Text style={styles.bottomNoteText}>A quote is an observation, not an execution.</Text></View>
     </ScrollView>
   );
 }
