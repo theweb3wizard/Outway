@@ -8,7 +8,7 @@ export type LocalWatch = {
   thresholdPercent: number; lastPriceUsd: string | null; lastCheckedAt: string | null;
 };
 export type ActivityItem = {
-  id: string; type: 'quote' | 'check'; title: string; detail: string; createdAt: string; status: string;
+  id: string; type: 'quote' | 'check' | 'swap'; title: string; detail: string; createdAt: string; status: string;
 };
 
 export async function readWatches(): Promise<LocalWatch[]> {

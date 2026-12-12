@@ -29,7 +29,47 @@ export type TokenEvidence = {
 export type Quote = {
   status: 'quote_available' | 'no_quote'; provider: string; requestedAt: string; inputMint: string; outputMint: string;
   inAmount: string; outAmount: string | null; priceImpact?: string | number | null; priceImpactPct?: string | number | null; router?: string | null;
-  routePlan?: { label: string | null; percent: number | null }[]; feeBps?: string | number | null; feeMint?: string | null; requestId?: string | null; error?: string; note?: string;
+  routePlan?: { label: string | null; percent: number | null }[]; feeBps?: string | number | null; feeMint?: string | null; requestId?: string | null; transaction?: string | null; error?: string; note?: string;
+};
+export type SwapExecuteResult = {
+  status: 'confirmed' | 'failed' | 'submitted' | 'unknown';
+  rawStatus: string | null;
+  signature: string | null;
+  slot: number | null;
+  error: string | null;
+  explorerUrl: string | null;
+  executedAt: string;
+};
+export type SyncedWatch = {
+  id: string;
+  walletAddress: string;
+  mint: string;
+  name: string;
+  symbol: string;
+  metric: 'reserve_drop' | 'price_drop';
+  thresholdPercent: number;
+  baselinePriceUsd: string | null;
+  baselineReserveUsd: string | null;
+  lastPriceUsd: string | null;
+  lastReserveUsd: string | null;
+  lastStatus: string;
+  lastCheckedAt: string | null;
+  lastAlertAt: string | null;
+  paused: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type WatchObservation = {
+  id: string;
+  watchId: string;
+  mint: string;
+  symbol: string;
+  message: string;
+  priceUsd: string | null;
+  reserveUsd: string | null;
+  providerStatus: string;
+  deliveryStatus: string;
+  observedAt: string;
 };
 export type Portfolio = { walletAddress: string; fetchedAt: string; solBalanceAtomic: string; holdings: { mint: string; amountAtomic: string; decimals: number; uiAmountString: string | null; tokenAccount: string; program: string | null }[]; coverage: string };
 
@@ -60,4 +100,17 @@ export const api = {
   portfolio: (walletAddress: string) => request<Portfolio>(`/api/portfolio?walletAddress=${encodeURIComponent(walletAddress)}`),
   createWatchNonce: (walletAddress: string) => request<{ nonce: string; message: string; expiresAt: string }>('/api/watch/nonce', { method: 'POST', body: JSON.stringify({ walletAddress }) }),
   verifyWatchSignature: (walletAddress: string, nonce: string, signature: string) => request<{ status: 'verified'; sessionToken: string; syncStatus: string; note: string }>('/api/watch/verify', { method: 'POST', body: JSON.stringify({ walletAddress, nonce, signature }) }),
+  listWatches: (sessionToken: string) => request<{ watches: SyncedWatch[]; observations: WatchObservation[] }>('/api/watches', { headers: { authorization: `Bearer ${sessionToken}` } }),
+  upsertWatch: (sessionToken: string, body: { mint: string; name?: string; symbol?: string; metric?: 'reserve_drop' | 'price_drop'; thresholdPercent?: number; baselinePriceUsd?: string | null; baselineReserveUsd?: string | null; expoPushToken?: string | null }) =>
+    request<{ watch: SyncedWatch }>('/api/watches', { method: 'POST', headers: { authorization: `Bearer ${sessionToken}` }, body: JSON.stringify(body) }),
+  updateWatch: (sessionToken: string, id: string, patch: { paused?: boolean; thresholdPercent?: number; metric?: 'reserve_drop' | 'price_drop'; expoPushToken?: string | null }) =>
+    request<{ watch: SyncedWatch }>(`/api/watches/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { authorization: `Bearer ${sessionToken}` }, body: JSON.stringify(patch) }),
+  deleteWatch: (sessionToken: string, id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/watches/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { authorization: `Bearer ${sessionToken}` } }),
+  evaluateWatches: (sessionToken: string) =>
+    request<{ evaluatedAt: string; count: number; results: { watchId: string; mint: string; status: string; triggered: boolean; pushStatus?: string; reason?: string | null }[] }>('/api/watches/evaluate', { method: 'POST', headers: { authorization: `Bearer ${sessionToken}` } }),
+  swapOrder: (body: { inputMint: string; outputMint: string; amount: string; taker: string }) =>
+    request<Quote>('/api/swap/order', { method: 'POST', body: JSON.stringify(body) }),
+  swapExecute: (body: { signedTransaction: string; requestId: string }) =>
+    request<SwapExecuteResult>('/api/swap/execute', { method: 'POST', body: JSON.stringify(body) }),
 };

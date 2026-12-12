@@ -12,7 +12,8 @@
       "versionCode": 1,
       "permissions": [
         "INTERNET",
-        "CAMERA"
+        "CAMERA",
+        "POST_NOTIFICATIONS"
       ],
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "predictiveBackGestureEnabled": false,
@@ -51,7 +52,8 @@
         }
       ],
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      "expo-notifications"
     ],
     "extra": {
       "apiBaseUrl": "http://10.0.2.2:8787"

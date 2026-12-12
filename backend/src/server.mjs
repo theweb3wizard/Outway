@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomBytes, createPublicKey, verify as verifySignature, createHmac, timingSafeEqual } from 'node:crypto';
-import { getTokenEvidence, getJupiterQuote, getPortfolio } from './providers.mjs';
+import { getTokenEvidence, getJupiterQuote, executeJupiterOrder, getPortfolio } from './providers.mjs';
+import { listWatchesForWallet, upsertWatchForWallet, updateWatchForWallet, deleteWatchForWallet, evaluateWatches } from './watchEngine.mjs';
 import { decodeBase58, isSolanaAddress } from '../../shared/solana-address.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
@@ -17,7 +18,7 @@ function json(res, statusCode, payload) {
     'cache-control': 'no-store',
     'access-control-allow-origin': process.env.CORS_ORIGIN || '*',
     'access-control-allow-headers': 'content-type, authorization',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   });
   res.end(body);
 }
@@ -87,7 +88,7 @@ async function verifyWalletSignature({ walletAddress, nonce, signature }) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, { 'access-control-allow-origin': process.env.CORS_ORIGIN || '*', 'access-control-allow-headers': 'content-type, authorization', 'access-control-allow-methods': 'GET, POST, OPTIONS' });
+    res.writeHead(204, { 'access-control-allow-origin': process.env.CORS_ORIGIN || '*', 'access-control-allow-headers': 'content-type, authorization', 'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS' });
     return res.end();
   }
   if (!rateLimit(req)) return json(res, 429, { status: 'rate_limited', error: 'Too many requests. Retry after a short pause.' });
@@ -145,15 +146,59 @@ const server = http.createServer(async (req, res) => {
       const valid = await verifyWalletSignature({ walletAddress, nonce, signature });
       if (!valid) return json(res, 401, { status: 'rejected', error: 'Wallet signature could not be verified or the nonce expired.' });
       const sessionToken = makeSessionToken(walletAddress);
-      return json(res, 200, { status: 'verified', walletAddress, sessionToken, verifiedAt: new Date().toISOString(), syncStatus: 'verification_only', note: 'Signature proves control of this address for the stated message only. It does not authorize token movement.' });
+      return json(res, 200, { status: 'verified', walletAddress, sessionToken, verifiedAt: new Date().toISOString(), syncStatus: 'synced_ready', note: 'Signature proves control of this address for the stated message only. It does not authorize token movement.' });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/watches') {
+      const walletAddress = readSession(req);
+      if (!walletAddress) return json(res, 401, { error: 'A valid wallet-ownership session is required.' });
+      const data = await listWatchesForWallet(walletAddress);
+      return json(res, 200, data);
     }
     if (req.method === 'POST' && url.pathname === '/api/watches') {
       const walletAddress = readSession(req);
       if (!walletAddress) return json(res, 401, { error: 'A valid wallet-ownership session is required.' });
       const body = await readBody(req);
-      if (!isSolanaAddress(String(body.mint || ''))) return json(res, 400, { error: 'Watch mint is invalid.' });
-      if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return json(res, 503, { status: 'persistence_not_configured', error: 'Cloud watch storage is not configured. Use local-only watches for now.' });
-      return json(res, 501, { error: 'Cloud watch CRUD is not enabled in this delivery. The database schema is provided for deployment.' });
+      const watch = await upsertWatchForWallet(walletAddress, body);
+      return json(res, 201, { watch });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/watches/evaluate') {
+      const walletAddress = readSession(req);
+      if (!walletAddress) return json(res, 401, { error: 'A valid wallet-ownership session is required.' });
+      const report = await evaluateWatches({ walletAddress });
+      return json(res, 200, report);
+    }
+    if (req.method === 'PATCH' && url.pathname.startsWith('/api/watches/')) {
+      const walletAddress = readSession(req);
+      if (!walletAddress) return json(res, 401, { error: 'A valid wallet-ownership session is required.' });
+      const id = decodeURIComponent(url.pathname.slice('/api/watches/'.length));
+      const body = await readBody(req);
+      const watch = await updateWatchForWallet(walletAddress, id, body);
+      return json(res, 200, { watch });
+    }
+    if (req.method === 'DELETE' && url.pathname.startsWith('/api/watches/')) {
+      const walletAddress = readSession(req);
+      if (!walletAddress) return json(res, 401, { error: 'A valid wallet-ownership session is required.' });
+      const id = decodeURIComponent(url.pathname.slice('/api/watches/'.length));
+      const result = await deleteWatchForWallet(walletAddress, id);
+      return json(res, 200, result);
+    }
+    if (req.method === 'POST' && url.pathname === '/api/swap/order') {
+      const body = await readBody(req);
+      const order = await getJupiterQuote({
+        inputMint: String(body.inputMint || ''),
+        outputMint: String(body.outputMint || ''),
+        amount: String(body.amount || ''),
+        taker: String(body.taker || ''),
+      });
+      return json(res, 200, order);
+    }
+    if (req.method === 'POST' && url.pathname === '/api/swap/execute') {
+      const body = await readBody(req);
+      const result = await executeJupiterOrder({
+        signedTransaction: body.signedTransaction,
+        requestId: body.requestId,
+      });
+      return json(res, 200, result);
     }
     return json(res, 404, { error: 'Route not found.' });
   } catch (error) {
@@ -166,5 +211,12 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   process.stdout.write(`ExitCheck API listening on http://0.0.0.0:${PORT}\n`);
 });
+
+if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_WATCH_POLL !== '1') {
+  const pollTimer = setInterval(() => {
+    evaluateWatches().catch(() => undefined);
+  }, 5 * 60 * 1000);
+  pollTimer.unref();
+}
 
 export { server, makeSessionToken, readSession, verifyWalletSignature };

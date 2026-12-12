@@ -1,18 +1,34 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Keyboard, Modal, Platform, Pressable, RefreshControl,
+  ActivityIndicator, Alert, Animated, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
+import * as Notifications from 'expo-notifications';
+import Constants from 'expo-constants';
 import { Buffer } from 'buffer';
+import { getTransactionCodec } from '@solana/kit';
 import { useMobileWallet } from '@wallet-ui/react-native-kit';
 import { amountToAtomic, atomicToAmount, differencePercent, percentOfAtomic } from '../../shared/amounts.mjs';
 import { isSolanaAddress } from '../../shared/solana-address.mjs';
-import { api, type Portfolio, type Quote, type TokenEvidence, type TopPool } from '../api/client';
+import {
+  api, type Portfolio, type Quote, type SwapExecuteResult, type SyncedWatch,
+  type TokenEvidence, type TopPool, type WatchObservation,
+} from '../api/client';
 import { addActivity, addWatch, readActivity, readWatches, saveWatches, type ActivityItem, type LocalWatch } from '../storage/localStore';
 import { SOL_MINT, theme, USDC_MINT } from '../theme';
+
+type WatchSession = { walletAddress: string; sessionToken: string };
+type SwapDraft = {
+  inputMint: string;
+  outputMint: string;
+  amountAtomic: string;
+  inputLabel: string;
+  outputLabel: string;
+  estimatedOutLabel: string;
+};
 
 const SAMPLE_MINTS = [
   { label: 'JUP', mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
@@ -83,6 +99,11 @@ export default function ExitCheckApp() {
   const [activeTab, setActiveTab] = useState<TabId>('check');
   const [watches, setWatches] = useState<LocalWatch[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [watchSession, setWatchSession] = useState<WatchSession | null>(null);
+  const [syncedWatches, setSyncedWatches] = useState<SyncedWatch[]>([]);
+  const [observations, setObservations] = useState<WatchObservation[]>([]);
+  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [swapDraft, setSwapDraft] = useState<SwapDraft | null>(null);
   const [scanVisible, setScanVisible] = useState(false);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,7 +119,14 @@ export default function ExitCheckApp() {
     Promise.all([readWatches(), readActivity()]).then(([savedWatches, savedActivity]) => {
       if (mounted) { setWatches(savedWatches); setActivity(savedActivity); }
     });
-    return () => { mounted = false; if (toastTimer.current) clearTimeout(toastTimer.current); };
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const mint = response.notification.request.content.data?.mint;
+      if (typeof mint === 'string' && isSolanaAddress(mint)) {
+        globalThis.__exitCheckPendingMint = mint;
+        setActiveTab('check');
+      }
+    });
+    return () => { mounted = false; sub.remove(); if (toastTimer.current) clearTimeout(toastTimer.current); };
   }, []);
 
   const showToast = useCallback((message: string) => {
@@ -112,6 +140,46 @@ export default function ExitCheckApp() {
     await saveWatches(next);
   }, []);
 
+  const refreshSyncedWatches = useCallback(async (session: WatchSession | null = watchSession) => {
+    if (!session) return;
+    try {
+      const data = await api.listWatches(session.sessionToken);
+      setSyncedWatches(data.watches);
+      setObservations(data.observations);
+    } catch {
+      // Keep local watches intact if session expired or network is offline.
+    }
+  }, [watchSession]);
+
+  const onVerifiedSession = useCallback(async (walletAddress: string, sessionToken: string) => {
+    const nextSession = { walletAddress, sessionToken };
+    setWatchSession(nextSession);
+    await refreshSyncedWatches(nextSession);
+  }, [refreshSyncedWatches]);
+
+  const enablePushAlerts = useCallback(async () => {
+    try {
+      const existing = await Notifications.getPermissionsAsync();
+      let finalStatus = existing.status;
+      if (finalStatus !== 'granted') {
+        const requested = await Notifications.requestPermissionsAsync();
+        finalStatus = requested.status;
+      }
+      if (finalStatus !== 'granted') {
+        showToast('Notification permission was not granted.');
+        return null;
+      }
+      const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
+      const tokenData = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
+      setExpoPushToken(tokenData.data);
+      showToast('Push alerts enabled for synced watches');
+      return tokenData.data;
+    } catch {
+      showToast('Push token unavailable on this build/device');
+      return null;
+    }
+  }, [showToast]);
+
   const onAddWatch = useCallback(async (token: TokenEvidence) => {
     const next = await addWatch({
       id: `${token.mint}-${Date.now()}`, mint: token.mint,
@@ -120,8 +188,27 @@ export default function ExitCheckApp() {
       lastPriceUsd: token.market.priceUsd, lastCheckedAt: token.fetchedAt,
     });
     setWatches(next);
+    if (watchSession) {
+      try {
+        await api.upsertWatch(watchSession.sessionToken, {
+          mint: token.mint,
+          name: token.token.name || 'Unlabelled token',
+          symbol: token.token.symbol || 'UNKNOWN',
+          metric: 'reserve_drop',
+          thresholdPercent: 20,
+          baselinePriceUsd: token.market.priceUsd,
+          baselineReserveUsd: token.market.reserveUsd,
+          expoPushToken,
+        });
+        await refreshSyncedWatches(watchSession);
+        showToast('Added to synced & local watchlist');
+        return;
+      } catch {
+        // Fall through to local toast.
+      }
+    }
     showToast(next.length === watches.length ? 'Already on your watchlist' : 'Added to local watchlist');
-  }, [showToast, watches.length]);
+  }, [expoPushToken, refreshSyncedWatches, showToast, watchSession, watches.length]);
 
   const onAddActivity = useCallback(async (item: ActivityItem) => {
     const next = await addActivity(item);
@@ -143,14 +230,28 @@ export default function ExitCheckApp() {
       <View style={styles.statusBarFill} />
       <Header onOpenScan={() => setScanVisible(true)} />
       <Animated.View style={[styles.screenArea, { opacity: screenTransition, transform: [{ translateY: screenTransition.interpolate({ inputRange: [0.6, 1], outputRange: [7, 0] }) }] }]}>
-        {activeTab === 'check' && <CheckScreen onAddWatch={onAddWatch} onAddActivity={onAddActivity} showToast={showToast} />}
-        {activeTab === 'positions' && <PositionsScreen showToast={showToast} />}
-        {activeTab === 'watch' && <WatchScreen watches={watches} onChange={persistWatches} onOpenMint={(mint) => { globalThis.__exitCheckPendingMint = mint; setActiveTab('check'); }} />}
+        {activeTab === 'check' && <CheckScreen onAddWatch={onAddWatch} onAddActivity={onAddActivity} onReviewSwap={setSwapDraft} showToast={showToast} />}
+        {activeTab === 'positions' && <PositionsScreen watchSession={watchSession} onVerifiedSession={onVerifiedSession} onReviewSwap={setSwapDraft} showToast={showToast} />}
+        {activeTab === 'watch' && (
+          <WatchScreen
+            watches={watches}
+            syncedWatches={syncedWatches}
+            observations={observations}
+            watchSession={watchSession}
+            expoPushToken={expoPushToken}
+            onEnablePush={enablePushAlerts}
+            onRefreshSynced={() => refreshSyncedWatches()}
+            onChange={persistWatches}
+            onOpenMint={(mint) => { globalThis.__exitCheckPendingMint = mint; setActiveTab('check'); }}
+            showToast={showToast}
+          />
+        )}
         {activeTab === 'activity' && <ActivityScreen items={activity} />}
       </Animated.View>
       <BottomNavigation activeTab={activeTab} onChange={setActiveTab} />
       {!!toast && <View pointerEvents="none" style={styles.toast}><Text style={styles.toastText}>{toast}</Text></View>}
       <ScannerModal visible={scanVisible} onClose={() => setScanVisible(false)} onScanned={onScanned} />
+      <ReviewSwapModal draft={swapDraft} onClose={() => setSwapDraft(null)} onAddActivity={onAddActivity} showToast={showToast} />
     </View>
   );
 }
@@ -186,11 +287,13 @@ function BottomNavigation({ activeTab, onChange }: { activeTab: TabId; onChange:
   );
 }
 
-function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
+function CheckScreen({ onAddWatch, onAddActivity, onReviewSwap, showToast }: {
   onAddWatch: (token: TokenEvidence) => void;
   onAddActivity: (item: ActivityItem) => void;
+  onReviewSwap: (draft: SwapDraft) => void;
   showToast: (message: string) => void;
 }) {
+  const { account } = useMobileWallet();
   const [mint, setMint] = useState('');
   const [token, setToken] = useState<TokenEvidence | null>(null);
   const [loading, setLoading] = useState(false);
@@ -368,7 +471,26 @@ function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
             </View>
             <View style={styles.amountEntryRow}><View style={styles.amountInputWrap}><TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" style={styles.amountInput} placeholder={fundingAsset === 'SOL' ? '0.1' : '25'} placeholderTextColor={theme.subtle} /><Text style={styles.amountUnit}>{fundingAsset}</Text></View><Pressable onPress={runRehearsal} disabled={quoting} style={[styles.quoteButton, quoting && styles.disabledButton]}>{quoting ? <ActivityIndicator size="small" color={theme.bg} /> : <Text style={styles.primaryButtonText}>Get route ↗</Text>}</Pressable></View>
             {!!quoteError && <InlineMessage tone="danger" text={quoteError} />}
-            {roundTrip && <RoundTripCard result={roundTrip} tokenSymbol={token.token.symbol || 'TOKEN'} tokenDecimals={tokenDecimals ?? 0} />}
+            {roundTrip && (
+              <RoundTripCard
+                result={roundTrip}
+                tokenSymbol={token.token.symbol || 'TOKEN'}
+                tokenDecimals={tokenDecimals ?? 0}
+                walletConnected={Boolean(account?.address)}
+                onReviewBuy={() => {
+                  if (roundTrip.buy.status !== 'quote_available' || !roundTrip.buy.outAmount) return;
+                  const outFormatted = atomicToAmount(roundTrip.buy.outAmount, tokenDecimals ?? 0, 6);
+                  onReviewSwap({
+                    inputMint: roundTrip.buy.inputMint,
+                    outputMint: roundTrip.buy.outputMint,
+                    amountAtomic: roundTrip.inputAtomic,
+                    inputLabel: `${amount} ${roundTrip.fundingSymbol}`,
+                    outputLabel: token.token.symbol || shortAddress(token.mint),
+                    estimatedOutLabel: `${outFormatted} ${token.token.symbol || 'tokens'}`,
+                  });
+                }}
+              />
+            )}
             <Text style={styles.quoteFootnote}>Quotes can change, expire, or fail before execution. No transaction is created or sent here.</Text>
           </Panel>
 
@@ -434,7 +556,9 @@ function PoolsPanel({ pools }: { pools: TopPool[] }) {
   );
 }
 
-function RoundTripCard({ result, tokenSymbol, tokenDecimals }: { result: RoundTrip; tokenSymbol: string; tokenDecimals: number }) {
+function RoundTripCard({ result, tokenSymbol, tokenDecimals, walletConnected, onReviewBuy }: {
+  result: RoundTrip; tokenSymbol: string; tokenDecimals: number; walletConnected: boolean; onReviewBuy: () => void;
+}) {
   const buy = result.buy;
   const sell = result.sell;
   const buyOut = buy.outAmount ? atomicToAmount(buy.outAmount, tokenDecimals, 6) : null;
@@ -446,12 +570,22 @@ function RoundTripCard({ result, tokenSymbol, tokenDecimals }: { result: RoundTr
       <View style={styles.quoteConnector}><View style={styles.quoteConnectorLine} /></View>
       <View style={styles.quoteStep}><View style={[styles.stepDot, styles.stepDotAlt]}><Text style={styles.stepDotText}>B</Text></View><View style={styles.quoteStepBody}><Text style={styles.quoteStepLabel}>INDEPENDENT REVERSE QUOTE</Text><Text style={styles.quoteStepValue}>{sellOut ? `${Number(sellOut).toLocaleString('en-US', { maximumFractionDigits: 6 })} ${result.fundingSymbol}` : 'No reverse quote returned'}</Text><Text style={styles.quoteStepMeta}>{sell ? quoteMeta(sell) : 'Not requested because buy quote was unavailable'}</Text></View><StatusPill label={sell?.status === 'quote_available' ? 'ROUTE' : 'UNKNOWN'} tone={sell?.status === 'quote_available' ? 'good' : 'warn'} /></View>
       {result.deltaPercent !== null && <View style={styles.roundTripDelta}><Text style={styles.roundTripDeltaLabel}>ESTIMATED ROUND-TRIP DIFFERENCE</Text><Text style={[styles.roundTripDeltaValue, { color: isNegative ? theme.warning : theme.success }]}>{result.deltaPercent > 0 ? '+' : ''}{result.deltaPercent.toFixed(2)}%</Text></View>}
+      {buy.status === 'quote_available' && walletConnected && (
+        <Pressable onPress={onReviewBuy} style={styles.reviewSwapBtn}>
+          <Text style={styles.reviewSwapBtnText}>Review buy swap in wallet  →</Text>
+        </Pressable>
+      )}
       <Text style={styles.quoteFootnote}>Two separate requests. The comparison is not a realized loss or a promise of future sellability; all unrepresented fees and execution changes may affect the outcome.</Text>
     </View>
   );
 }
 
-function PositionsScreen({ showToast }: { showToast: (message: string) => void }) {
+function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showToast }: {
+  watchSession: WatchSession | null;
+  onVerifiedSession: (walletAddress: string, sessionToken: string) => Promise<void>;
+  onReviewSwap: (draft: SwapDraft) => void;
+  showToast: (message: string) => void;
+}) {
   const { account, connect, disconnect, signMessages } = useMobileWallet();
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [loading, setLoading] = useState(false);
@@ -486,8 +620,9 @@ function PositionsScreen({ showToast }: { showToast: (message: string) => void }
       const signatureBytes = Array.isArray(signed) ? signed[0] : signed;
       const signature = Buffer.from(signatureBytes as Uint8Array).toString('base64');
       const verification = await api.verifyWatchSignature(walletAddress, nonce.nonce, signature);
-      setSyncMessage('Wallet signature verified. Cloud-watch storage is not enabled in this build; your current watches remain on this device.');
-      showToast('Message signature verified');
+      await onVerifiedSession(walletAddress, verification.sessionToken);
+      setSyncMessage('Wallet signature verified. Synced Exit Watch is now active for this session.');
+      showToast('Synced Exit Watch enabled');
     } catch (error) {
       setWalletError(error instanceof Error ? error.message : 'Signing was rejected or could not be verified.');
     } finally { setSigning(false); }
@@ -516,16 +651,16 @@ function PositionsScreen({ showToast }: { showToast: (message: string) => void }
               <>
                 <View style={styles.solBalance}><Text style={styles.panelEyebrow}>NATIVE SOL BALANCE</Text><Text style={styles.solBalanceValue}>{Number(atomicToAmount(portfolio.solBalanceAtomic, 9, 5)).toLocaleString('en-US', { maximumFractionDigits: 5 })} <Text style={styles.solBalanceUnit}>SOL</Text></Text></View>
                 {portfolio.holdings.length ? portfolio.holdings.map((holding) => (
-                  <PositionHolding key={holding.tokenAccount} holding={holding} />
+                  <PositionHolding key={holding.tokenAccount} holding={holding} onReviewSwap={onReviewSwap} />
                 )) : <EmptyState title="No supported token accounts found" body="This address returned no non-zero accounts for the token programs queried." />}
                 <Text style={styles.disclaimerText}>{portfolio.coverage}</Text>
               </>
             ) : <Text style={styles.helperText}>No portfolio response yet.</Text>}
           </Panel>
           <Panel style={styles.signPanel}>
-            <Text style={styles.panelEyebrow}>SEEKER · MESSAGE SIGNING</Text><Text style={styles.panelTitle}>Prove wallet ownership</Text>
-            <Text style={styles.helperText}>Sign a one-time, human-readable nonce to prove control of this public address. This is a real wallet-signing action, not a transaction, and cannot move funds.</Text>
-            <Pressable onPress={signForWatch} disabled={signing} style={[styles.secondaryWideButton, signing && styles.disabledButton]}>{signing ? <ActivityIndicator color={theme.accent} /> : <Text style={styles.secondaryWideButtonText}>Sign ownership message  ↗</Text>}</Pressable>
+            <Text style={styles.panelEyebrow}>SEEKER · ENABLE SYNCED EXIT WATCH</Text><Text style={styles.panelTitle}>{watchSession ? 'Synced Watch Active' : 'Prove wallet ownership'}</Text>
+            <Text style={styles.helperText}>Sign a one-time, human-readable nonce to authorize account-bound watch alerts. This is not a transaction and cannot move funds.</Text>
+            <Pressable onPress={signForWatch} disabled={signing} style={[styles.secondaryWideButton, signing && styles.disabledButton]}>{signing ? <ActivityIndicator color={theme.accent} /> : <Text style={styles.secondaryWideButtonText}>{watchSession ? 'Re-verify ownership message  ↗' : 'Sign ownership message  ↗'}</Text>}</Pressable>
             {!!syncMessage && <InlineMessage tone="good" text={syncMessage} />}
           </Panel>
         </>
@@ -536,7 +671,7 @@ function PositionsScreen({ showToast }: { showToast: (message: string) => void }
   );
 }
 
-function PositionHolding({ holding }: { holding: Portfolio['holdings'][number] }) {
+function PositionHolding({ holding, onReviewSwap }: { holding: Portfolio['holdings'][number]; onReviewSwap: (draft: SwapDraft) => void }) {
   const [portion, setPortion] = useState<25 | 50 | 100>(100);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [loading, setLoading] = useState(false);
@@ -567,19 +702,122 @@ function PositionHolding({ holding }: { holding: Portfolio['holdings'][number] }
         <Pressable onPress={requestExitQuote} disabled={loading} style={[styles.positionQuoteButton, loading && styles.disabledButton]}>{loading ? <ActivityIndicator color={theme.bg} size="small" /> : <Text style={styles.primaryButtonText}>Quote exit ↗</Text>}</Pressable>
       </View>
       {!!error && <InlineMessage tone="warn" text={error} />}
-      {quote && <View style={styles.positionQuoteResult}><Text style={styles.positionQuoteResultLabel}>{quote.status === 'quote_available' ? 'CURRENT INDICATIVE OUTPUT' : 'NO ROUTE RETURNED'}</Text><Text style={styles.positionQuoteResultValue}>{quote.status === 'quote_available' && quote.outAmount ? `${atomicToAmount(quote.outAmount, 9, 6)} SOL` : 'No quote for this amount right now'}</Text><Text style={styles.positionQuoteResultMeta}>Jupiter Swap API V2 · {timeAgo(quote.requestedAt)} · Estimate only</Text></View>}
+      {quote && (
+        <View style={styles.positionQuoteResult}>
+          <Text style={styles.positionQuoteResultLabel}>{quote.status === 'quote_available' ? 'CURRENT INDICATIVE OUTPUT' : 'NO ROUTE RETURNED'}</Text>
+          <Text style={styles.positionQuoteResultValue}>{quote.status === 'quote_available' && quote.outAmount ? `${atomicToAmount(quote.outAmount, 9, 6)} SOL` : 'No quote for this amount right now'}</Text>
+          <Text style={styles.positionQuoteResultMeta}>Jupiter Swap API V2 · {timeAgo(quote.requestedAt)} · Estimate only</Text>
+          {quote.status === 'quote_available' && quote.outAmount && (
+            <Pressable
+              onPress={() => onReviewSwap({
+                inputMint: holding.mint,
+                outputMint: SOL_MINT,
+                amountAtomic: percentOfAtomic(holding.amountAtomic, portion),
+                inputLabel: `${portion}% (${atomicToAmount(percentOfAtomic(holding.amountAtomic, portion), holding.decimals, 5)} ${shortAddress(holding.mint)})`,
+                outputLabel: 'SOL',
+                estimatedOutLabel: `${atomicToAmount(quote.outAmount!, 9, 6)} SOL`,
+              })}
+              style={styles.reviewSwapBtn}
+            >
+              <Text style={styles.reviewSwapBtnText}>Review exit swap in wallet  →</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
     </View>
   );
 }
 
-function WatchScreen({ watches, onChange, onOpenMint }: { watches: LocalWatch[]; onChange: (watches: LocalWatch[]) => void; onOpenMint: (mint: string) => void }) {
+function WatchScreen({ watches, syncedWatches, observations, watchSession, expoPushToken, onEnablePush, onRefreshSynced, onChange, onOpenMint, showToast }: {
+  watches: LocalWatch[];
+  syncedWatches: SyncedWatch[];
+  observations: WatchObservation[];
+  watchSession: WatchSession | null;
+  expoPushToken: string | null;
+  onEnablePush: () => Promise<string | null>;
+  onRefreshSynced: () => Promise<void>;
+  onChange: (watches: LocalWatch[]) => void;
+  onOpenMint: (mint: string) => void;
+  showToast: (message: string) => void;
+}) {
   const [filter, setFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [evaluating, setEvaluating] = useState(false);
   const visible = watches.filter((watch) => filter === 'all' || (filter === 'active' ? !watch.paused : watch.paused));
   const toggle = (id: string) => onChange(watches.map((watch) => watch.id === id ? { ...watch, paused: !watch.paused } : watch));
   const remove = (id: string) => Alert.alert('Remove watch?', 'This removes the local watch from this device.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => onChange(watches.filter((watch) => watch.id !== id)) }]);
+
+  const runEvaluate = async () => {
+    if (!watchSession) return;
+    setEvaluating(true);
+    try {
+      const res = await api.evaluateWatches(watchSession.sessionToken);
+      await onRefreshSynced();
+      const triggered = res.results.filter((r) => r.triggered).length;
+      showToast(triggered ? `${triggered} threshold alert(s) recorded` : `Checked ${res.count} synced watch(es)`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Threshold check failed');
+    } finally { setEvaluating(false); }
+  };
+
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-      <ScreenTitle eyebrow="OBSERVE WHAT YOU HOLD" title="Watchlist" subtitle="Saved mints and the evidence from your last manual check. Background polling and push alerts are not enabled in this build." />
+      <ScreenTitle eyebrow="OBSERVE WHAT YOU HOLD" title="Watchlist" subtitle="Track CoinGecko reserve/price baselines locally or sync with your verified wallet for push alerts." />
+      <Panel style={styles.watchInfoPanel}>
+        <View style={styles.sectionHeadRow}>
+          <View>
+            <Text style={styles.panelEyebrow}>SYNC & PUSH ALERTS</Text>
+            <Text style={styles.panelTitle}>{watchSession ? 'Synced Watch Active' : 'Local-only mode'}</Text>
+          </View>
+          <StatusPill label={expoPushToken ? 'PUSH READY' : watchSession ? 'SYNCED' : 'LOCAL'} tone={watchSession ? 'good' : 'neutral'} />
+        </View>
+        {watchSession ? (
+          <View style={styles.syncActionsRow}>
+            {!expoPushToken && (
+              <Pressable onPress={onEnablePush} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Enable push alerts</Text></Pressable>
+            )}
+            <Pressable onPress={runEvaluate} disabled={evaluating} style={[styles.primaryButton, evaluating && styles.disabledButton]}>
+              {evaluating ? <ActivityIndicator size="small" color={theme.bg} /> : <Text style={styles.primaryButtonText}>Check thresholds now  ↻</Text>}
+            </Pressable>
+          </View>
+        ) : (
+          <Text style={styles.helperText}>Connect and sign the ownership message in the Positions tab to sync watches and receive push alerts.</Text>
+        )}
+      </Panel>
+
+      {syncedWatches.length > 0 && (
+        <>
+          <View style={styles.sectionHeading}><Text style={styles.panelEyebrow}>SYNCED SERVER WATCHES ({syncedWatches.length})</Text><Text style={styles.sectionHeadingMeta}>Data provided by CoinGecko</Text></View>
+          {syncedWatches.map((sw) => (
+            <Panel key={sw.id} style={styles.watchCard}>
+              <View style={styles.sectionHeadRow}>
+                <View style={styles.watchTitleWrap}><Text style={styles.watchName}>{sw.name}</Text><Text style={styles.watchSymbol}>${sw.symbol} · {sw.metric === 'reserve_drop' ? 'Reserve' : 'Price'} -{sw.thresholdPercent}%</Text></View>
+                <StatusPill label={sw.paused ? 'PAUSED' : sw.lastStatus.toUpperCase().replace('_', ' ')} tone={sw.paused ? 'neutral' : sw.lastStatus === 'available' ? 'good' : 'warn'} />
+              </View>
+              <Text style={styles.watchMint}>{shortAddress(sw.mint)}</Text>
+              <View style={styles.watchMetaRow}><Text style={styles.watchMeta}>Reserve {formatCompact(sw.lastReserveUsd, true)}</Text><Text style={styles.watchMeta}>{sw.lastPriceUsd ? formatPrice(sw.lastPriceUsd) : 'No price'}</Text></View>
+              <View style={styles.watchActions}>
+                <Pressable onPress={() => onOpenMint(sw.mint)}><Text style={styles.copyText}>OPEN IN CHECK ↗</Text></Pressable>
+                <View style={styles.watchActionSpacer} />
+                <Pressable onPress={async () => { if (!watchSession) return; await api.updateWatch(watchSession.sessionToken, sw.id, { paused: !sw.paused }); await onRefreshSynced(); }}><Text style={styles.secondaryAction}>{sw.paused ? 'RESUME' : 'PAUSE'}</Text></Pressable>
+                <Pressable onPress={async () => { if (!watchSession) return; await api.deleteWatch(watchSession.sessionToken, sw.id); await onRefreshSynced(); }}><Text style={styles.dangerAction}>DELETE</Text></Pressable>
+              </View>
+            </Panel>
+          ))}
+        </>
+      )}
+
+      {observations.length > 0 && (
+        <>
+          <View style={styles.sectionHeading}><Text style={styles.panelEyebrow}>RECENT THRESHOLD ALERTS</Text><Text style={styles.sectionHeadingMeta}>{observations.length} recorded</Text></View>
+          {observations.slice(0, 5).map((obs) => (
+            <Pressable key={obs.id} onPress={() => onOpenMint(obs.mint)} style={styles.observationCard}>
+              <View style={styles.sectionHeadRow}><Text style={styles.watchSymbol}>${obs.symbol}</Text><Text style={styles.activityTime}>{timeAgo(obs.observedAt)} · {obs.deliveryStatus}</Text></View>
+              <Text style={styles.helperText}>{obs.message}</Text>
+            </Pressable>
+          ))}
+        </>
+      )}
+
       <View style={styles.filterRow}>{(['all', 'active', 'paused'] as const).map((item) => <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, filter === item && styles.filterChipActive]}><Text style={[styles.filterChipText, filter === item && styles.filterChipTextActive]}>{item.toUpperCase()}</Text></Pressable>)}</View>
       {visible.length ? visible.map((watch) => (
         <Panel key={watch.id} style={styles.watchCard}>
@@ -589,8 +827,110 @@ function WatchScreen({ watches, onChange, onOpenMint }: { watches: LocalWatch[];
           <View style={styles.watchActions}><Pressable onPress={() => onOpenMint(watch.mint)}><Text style={styles.copyText}>OPEN IN CHECK ↗</Text></Pressable><View style={styles.watchActionSpacer} /><Pressable onPress={() => toggle(watch.id)}><Text style={styles.secondaryAction}>{watch.paused ? 'RESUME' : 'PAUSE'}</Text></Pressable><Pressable onPress={() => remove(watch.id)}><Text style={styles.dangerAction}>REMOVE</Text></Pressable></View>
         </Panel>
       )) : <EmptyState title={watches.length ? 'No watches in this filter' : 'Your watchlist is empty'} body="Check a token first, then save its mint here to keep a local record and compare it later." />}
-      <Panel style={styles.watchInfoPanel}><Text style={styles.panelEyebrow}>CURRENT BUILD LIMIT</Text><Text style={styles.panelTitle}>Manual snapshots only</Text><Text style={styles.helperText}>This delivery stores watch entries on-device. It does not poll markets while closed, create alerts, or upload wallet addresses. Cloud monitoring needs a deployed persistent database, scheduler, and push credentials.</Text></Panel>
     </ScrollView>
+  );
+}
+
+function ReviewSwapModal({ draft, onClose, onAddActivity, showToast }: {
+  draft: SwapDraft | null;
+  onClose: () => void;
+  onAddActivity: (item: ActivityItem) => Promise<void>;
+  showToast: (message: string) => void;
+}) {
+  const { account, signTransactions } = useMobileWallet();
+  const [stage, setStage] = useState<'review' | 'ordering' | 'signing' | 'executing' | 'done' | 'error'>('review');
+  const [errorText, setErrorText] = useState('');
+  const [result, setResult] = useState<SwapExecuteResult | null>(null);
+
+  useEffect(() => {
+    if (draft) { setStage('review'); setErrorText(''); setResult(null); }
+  }, [draft]);
+
+  if (!draft) return null;
+
+  const approveInWallet = async () => {
+    const taker = account?.address ? String(account.address) : '';
+    if (!taker) { setErrorText('Connect your wallet first.'); setStage('error'); return; }
+    try {
+      setStage('ordering'); setErrorText('');
+      const order = await api.swapOrder({
+        inputMint: draft.inputMint,
+        outputMint: draft.outputMint,
+        amount: draft.amountAtomic,
+        taker,
+      });
+      if (!order.transaction || !order.requestId) {
+        throw new Error(order.error || 'Jupiter did not return an unsigned transaction for this order.');
+      }
+      setStage('signing');
+      const codec = getTransactionCodec();
+      const unsignedTx = codec.decode(Buffer.from(order.transaction, 'base64'));
+      const signedTx = await signTransactions(unsignedTx);
+      const signedBase64 = Buffer.from(codec.encode(signedTx)).toString('base64');
+
+      setStage('executing');
+      const execResult = await api.swapExecute({ signedTransaction: signedBase64, requestId: order.requestId });
+      setResult(execResult);
+      setStage('done');
+      await onAddActivity({
+        id: `swap-${Date.now()}`,
+        type: 'swap',
+        title: `Swap ${draft.inputLabel} → ${draft.outputLabel}`,
+        detail: execResult.signature ? shortAddress(execResult.signature) : 'Submitted',
+        createdAt: new Date().toISOString(),
+        status: execResult.status,
+      });
+      if (execResult.status === 'confirmed') showToast('Swap confirmed on Solana');
+    } catch (err) {
+      setStage('error');
+      setErrorText(err instanceof Error ? err.message : 'Swap was cancelled or failed.');
+    }
+  };
+
+  const busy = stage === 'ordering' || stage === 'signing' || stage === 'executing';
+
+  return (
+    <Modal visible={Boolean(draft)} transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <View style={styles.sectionHeadRow}>
+            <View><Text style={styles.panelEyebrow}>USER-APPROVED SWAP</Text><Text style={styles.panelTitle}>Review in wallet</Text></View>
+            {!busy && <Pressable onPress={onClose}><Text style={styles.scannerClose}>CLOSE ×</Text></Pressable>}
+          </View>
+          <View style={styles.swapSummaryBox}>
+            <EvidenceRow label="From" value={draft.inputLabel} />
+            <EvidenceRow label="To" value={draft.outputLabel} />
+            <EvidenceRow label="Estimated output" value={draft.estimatedOutLabel} tone="good" />
+            <EvidenceRow label="Route provider" value="Jupiter Swap API V2" />
+          </View>
+          <Text style={styles.disclaimerText}>A fresh transaction is built for your wallet to inspect and sign. ExitCheck never signs or retries automatically.</Text>
+
+          {stage === 'ordering' && <LoadingCard label="Assembling fresh Jupiter V2 order…" compact />}
+          {stage === 'signing' && <LoadingCard label="Waiting for approval in your wallet…" compact />}
+          {stage === 'executing' && <LoadingCard label="Submitting signed transaction…" compact />}
+          {stage === 'error' && <InlineMessage tone="danger" text={errorText} />}
+          {stage === 'done' && result && (
+            <View style={styles.swapResultBox}>
+              <StatusPill label={result.status.toUpperCase()} tone={result.status === 'confirmed' ? 'good' : 'warn'} />
+              <Text style={styles.helperText}>
+                {result.status === 'confirmed' ? 'Transaction confirmed on Solana.' : result.error || `Transaction status: ${result.status}. Check explorer before retrying.`}
+              </Text>
+              {result.explorerUrl && (
+                <Pressable onPress={() => Linking.openURL(result.explorerUrl!)}>
+                  <Text style={styles.copyText}>VIEW ON SOLSCAN ↗</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+
+          {stage !== 'done' && (
+            <Pressable onPress={approveInWallet} disabled={busy} style={[styles.primaryButton, busy && styles.disabledButton]}>
+              {busy ? <ActivityIndicator color={theme.bg} size="small" /> : <Text style={styles.primaryButtonText}>Open in wallet to approve  ↗</Text>}
+            </Pressable>
+          )}
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -715,6 +1055,14 @@ const styles = StyleSheet.create({
   fundingChipActive: { borderColor: 'rgba(199,243,107,0.35)', backgroundColor: 'rgba(199,243,107,0.09)' },
   fundingChipText: { color: theme.subtle, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
   fundingChipTextActive: { color: theme.accent },
+  reviewSwapBtn: { marginTop: 12, borderRadius: 9, borderWidth: 1, borderColor: 'rgba(199,243,107,0.35)', backgroundColor: 'rgba(199,243,107,0.08)', paddingVertical: 10, alignItems: 'center' },
+  reviewSwapBtnText: { color: theme.accent, fontSize: 11, fontWeight: '800', letterSpacing: 0.3 },
+  syncActionsRow: { flexDirection: 'row', gap: 9, marginTop: 4 },
+  observationCard: { backgroundColor: theme.surface, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(244,196,107,0.25)', padding: 12, gap: 5 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end', padding: 14 },
+  modalCard: { backgroundColor: theme.surface, borderRadius: 18, borderWidth: 1, borderColor: theme.border, padding: 18, gap: 12 },
+  swapSummaryBox: { backgroundColor: '#0B1118', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: theme.border, gap: 6 },
+  swapResultBox: { backgroundColor: '#0B1118', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: theme.border, gap: 8, alignItems: 'flex-start' },
 });
 
 declare global { var __exitCheckPendingMint: string | undefined; }

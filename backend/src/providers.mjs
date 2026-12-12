@@ -2,6 +2,7 @@ import { isSolanaAddress } from '../../shared/solana-address.mjs';
 
 const CG_NETWORK = 'solana';
 const JUPITER_ORDER_URL = 'https://api.jup.ag/swap/v2/order';
+const JUPITER_EXECUTE_URL = 'https://api.jup.ag/swap/v2/execute';
 const SUPPORTED_TOKEN_PROGRAMS = new Set([
   'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
   'TokenzQdBNbLqP5VEhdkAS6EPFhWeWmKx6JH8f6v7n',
@@ -171,7 +172,7 @@ export async function getTokenEvidence(mint, { env = process.env, fetchImpl = fe
   };
 }
 
-export async function getJupiterQuote({ inputMint, outputMint, amount }, { env = process.env, fetchImpl = fetch } = {}) {
+export async function getJupiterQuote({ inputMint, outputMint, amount, taker }, { env = process.env, fetchImpl = fetch } = {}) {
   if (!isSolanaAddress(inputMint) || !isSolanaAddress(outputMint)) {
     const error = new Error('Both input and output must be valid Solana mint addresses.');
     error.status = 400;
@@ -190,6 +191,12 @@ export async function getJupiterQuote({ inputMint, outputMint, amount }, { env =
     error.code = 'INVALID_AMOUNT';
     throw error;
   }
+  if (taker !== undefined && taker !== null && taker !== '' && !isSolanaAddress(taker)) {
+    const error = new Error('Taker must be a valid Solana wallet address.');
+    error.status = 400;
+    error.code = 'INVALID_TAKER';
+    throw error;
+  }
   if (!env.JUPITER_API_KEY) {
     const error = new Error('Jupiter API key is not configured on the server.');
     error.status = 503;
@@ -198,13 +205,16 @@ export async function getJupiterQuote({ inputMint, outputMint, amount }, { env =
   }
 
   const url = new URL(JUPITER_ORDER_URL);
-  url.search = new URLSearchParams({ inputMint, outputMint, amount }).toString();
+  const queryParams = { inputMint, outputMint, amount };
+  if (taker) queryParams.taker = taker;
+  url.search = new URLSearchParams(queryParams).toString();
   const headers = { accept: 'application/json' };
   if (env.JUPITER_API_KEY) headers['x-api-key'] = env.JUPITER_API_KEY;
   try {
     const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(15000) });
     const payload = await readJson(response);
     const hasQuote = typeof payload.outAmount === 'string' && /^\d+$/.test(payload.outAmount);
+    const hasTransaction = typeof payload.transaction === 'string' && payload.transaction.length > 0;
     return {
       status: hasQuote ? 'quote_available' : 'no_quote',
       provider: 'Jupiter Swap API V2',
@@ -220,8 +230,10 @@ export async function getJupiterQuote({ inputMint, outputMint, amount }, { env =
       feeBps: payload.feeBps ?? null,
       feeMint: payload.feeMint ?? null,
       requestId: payload.requestId ?? null,
-      transaction: null,
-      note: 'Quote only. No wallet was provided and no transaction was built or executed.',
+      transaction: taker && hasTransaction ? payload.transaction : null,
+      note: taker
+        ? 'Order assembled for wallet review. No transaction has been signed or submitted.'
+        : 'Quote only. No wallet was provided and no transaction was built or executed.',
     };
   } catch (error) {
     if (error?.status === 404 || error?.status === 422) {
@@ -229,6 +241,46 @@ export async function getJupiterQuote({ inputMint, outputMint, amount }, { env =
     }
     throw error;
   }
+}
+
+export async function executeJupiterOrder({ signedTransaction, requestId }, { env = process.env, fetchImpl = fetch } = {}) {
+  if (typeof signedTransaction !== 'string' || !signedTransaction.trim()) {
+    const error = new Error('A base64-encoded signedTransaction is required.');
+    error.status = 400;
+    error.code = 'INVALID_SIGNED_TRANSACTION';
+    throw error;
+  }
+  if (typeof requestId !== 'string' || !requestId.trim()) {
+    const error = new Error('A Jupiter order requestId is required.');
+    error.status = 400;
+    error.code = 'INVALID_REQUEST_ID';
+    throw error;
+  }
+  if (!env.JUPITER_API_KEY) {
+    const error = new Error('Jupiter API key is not configured on the server.');
+    error.status = 503;
+    error.code = 'JUPITER_NOT_CONFIGURED';
+    throw error;
+  }
+  const response = await fetchImpl(JUPITER_EXECUTE_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-api-key': env.JUPITER_API_KEY },
+    body: JSON.stringify({ signedTransaction: signedTransaction.trim(), requestId: requestId.trim() }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const payload = await readJson(response);
+  const rawStatus = String(payload.status || '').toLowerCase();
+  const signature = typeof payload.signature === 'string' && payload.signature ? payload.signature : null;
+  const status = rawStatus === 'success' ? 'confirmed' : rawStatus === 'failed' ? 'failed' : signature ? 'submitted' : 'unknown';
+  return {
+    status,
+    rawStatus: payload.status || null,
+    signature,
+    slot: payload.slot ?? null,
+    error: payload.error || null,
+    explorerUrl: signature ? `https://solscan.io/tx/${signature}` : null,
+    executedAt: new Date().toISOString(),
+  };
 }
 
 export async function getPortfolio(walletAddress, { env = process.env, fetchImpl = fetch } = {}) {

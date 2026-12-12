@@ -38,7 +38,7 @@ test('wallet nonce is bound to the signer and replay is rejected', async () => {
     assert.equal(verifyResponse.status, 200);
     const verified = await verifyResponse.json();
     assert.equal(verified.status, 'verified');
-    assert.equal(verified.syncStatus, 'verification_only');
+    assert.equal(verified.syncStatus, 'synced_ready');
     assert.equal(readSession({ headers: { authorization: `Bearer ${verified.sessionToken}` } }), walletAddress);
 
     const replayResponse = await fetch(`${baseUrl}/api/watch/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ walletAddress, nonce: challenge.nonce, signature }) });
