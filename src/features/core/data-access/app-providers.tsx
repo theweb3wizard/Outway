@@ -10,7 +10,7 @@ import { ClusterProvider, useAppCluster } from '@/features/cluster/data-access/c
 import { createClusterProps } from '@/features/cluster/data-access/create-cluster-props'
 import { ShellUiThemeStatusBar } from '@/features/shell/ui/shell-ui-theme-status-bar'
 
-const identity: AppIdentity = { name: 'Exitcheck Template Compliant', uri: 'exitcheck-template-compliant://exitcheck-template-compliant' }
+const identity: AppIdentity = { name: 'ExitCheck', uri: 'https://exitcheck.app' }
 const queryClient = new QueryClient()
 const clusterConfig = createClusterProps()
 
@@ -33,7 +33,7 @@ function AppWalletProviders({ children }: PropsWithChildren) {
 
   return (
     <MobileWalletProvider cluster={cluster} identity={identity}>
-      <View className="flex-1 bg-white dark:bg-black">
+      <View className="flex-1 bg-[#070A0F]">
         {children}
         <ShellUiThemeStatusBar />
       </View>

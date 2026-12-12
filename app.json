@@ -1,26 +1,30 @@
 {
   "expo": {
+    "name": "ExitCheck",
+    "slug": "exitcheck-seeker",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "exitcheck",
+    "icon": "./assets/icon.png",
     "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
-      },
+      "package": "app.exitcheck.mobile",
+      "versionCode": 1,
+      "permissions": [
+        "INTERNET",
+        "CAMERA"
+      ],
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
-      "package": "com.anonymous.exitcheck_template_compliant",
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#070A0F"
+      }
     },
     "experiments": {
       "reactCompiler": true,
       "typedRoutes": true
     },
-    "icon": "./assets/images/icon.png",
-    "ios": {
-      "icon": "./assets/expo.icon"
-    },
-    "name": "Exitcheck Template Compliant",
-    "orientation": "portrait",
     "plugins": [
       [
         "expo-dev-client",
@@ -31,24 +35,26 @@
       ],
       "expo-router",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "ExitCheck uses the camera only when you choose to scan a token QR code."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "android": {
-            "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+            "image": "./assets/icon.png",
+            "imageWidth": 96
           },
-          "backgroundColor": "#208AEF"
+          "backgroundColor": "#070A0F"
         }
       ],
       "expo-status-bar",
       "expo-font"
     ],
-    "scheme": "exitcheck-template-compliant",
-    "slug": "exitcheck-template-compliant",
-    "userInterfaceStyle": "automatic",
-    "web": {
-      "favicon": "./assets/images/favicon.png",
-      "output": "static"
+    "extra": {
+      "apiBaseUrl": "http://10.0.2.2:8787"
     }
   }
 }

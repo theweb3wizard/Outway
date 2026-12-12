@@ -1,8 +1,9 @@
 {
-  "name": "exitcheck-template-compliant",
+  "name": "exitcheck-seeker",
   "scripts": {
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
+    "prebuild:android": "expo prebuild --platform android",
     "build": "tsc --noEmit && npm run android:build",
     "ci": "tsc --noEmit && npm run lint:check && npm run format:check && npm run android:build",
     "dev": "expo start --clear --dev-client --reset-cache",
@@ -12,11 +13,14 @@
     "ios": "expo run:ios",
     "lint": "expo lint --fix",
     "lint:check": "expo lint",
-    "start": "expo start",
+    "start": "expo start --dev-client",
+    "test:domain": "node --test backend/tests/*.test.mjs",
+    "test": "npm run test:domain",
+    "typecheck": "tsc --noEmit",
     "web": "expo start --web"
   },
-  "displayName": "Exitcheck Template Compliant example",
-  "description": "A Solana mobile app template with Expo, React Native, Solana Kit, Mobile Wallet Adapter actions, and Uniwind.",
+  "displayName": "ExitCheck",
+  "description": "Seeker-native Solana token check and exit rehearsal companion built on the official Solana Mobile Expo Kit Wallet template.",
   "usecase": "Mobile",
   "keywords": [
     "expo",
@@ -29,11 +33,12 @@
     "wallet-ui"
   ],
   "main": "./index.js",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.15",
     "@expo/vector-icons": "^15.0.2",
     "@nanostores/react": "^1.1.0",
+    "@react-native-async-storage/async-storage": "^2.2.0",
     "@solana-mobile/skr-domain": "^1.1.1",
     "@solana-mobile/skr-genesis-token": "^1.0.1",
     "@solana-program/memo": "^0.15.0",
@@ -41,10 +46,14 @@
     "@solana/kit-plugin-rpc": "^0.19.0",
     "@tanstack/react-query": "^5.100.14",
     "@wallet-ui/react-native-kit": "^4.4.1",
+    "buffer": "^6.0.3",
     "expo": "~58.0.20",
+    "expo-camera": "~58.0.14",
+    "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.13",
     "expo-dev-client": "~58.0.16",
     "expo-font": "~58.0.10",
+    "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.14",
     "expo-router": "~58.0.27",
     "expo-splash-screen": "~58.0.11",
@@ -71,6 +80,7 @@
     "uniwind": "^1.7.0"
   },
   "devDependencies": {
+    "@types/node": "^22.10.2",
     "@types/react": "~19.3.0",
     "eslint": "^9.25.0",
     "eslint-config-expo": "~58.0.4",

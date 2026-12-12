@@ -32,6 +32,13 @@ yarn-error.*
 # local env files
 .env*.local
 .env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+*.keystore
+*.provisionprofile
 
 # typescript
 *.tsbuildinfo
