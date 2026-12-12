@@ -56,7 +56,7 @@
       "expo-notifications"
     ],
     "extra": {
-      "apiBaseUrl": "http://10.0.2.2:8787"
+      "apiBaseUrl": "https://outway-production.up.railway.app"
     }
   }
 }
