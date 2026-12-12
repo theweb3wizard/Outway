@@ -27,8 +27,35 @@ test('CoinGecko and RPC evidence are normalized as separate sources', async () =
   assert.equal(evidence.market.status, 'available');
   assert.equal(evidence.market.priceUsd, '145.25');
   assert.deepEqual(evidence.market.topPoolIds, ['solana_pool-id']);
+  assert.deepEqual(evidence.pools, []);
   assert.equal(evidence.info.coingeckoId, 'wrapped-solana');
   assert.match(evidence.attribution, /CoinGecko/);
+});
+
+test('CoinGecko included top pools are normalized and sorted by reserve', async () => {
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url === 'https://rpc.test') return tokenRpcResponse();
+    if (url.endsWith('/info')) return jsonResponse({ data: { attributes: { coingecko_coin_id: 'test-coin', gt_score: 72 } } });
+    return jsonResponse({
+      data: {
+        attributes: { name: 'Test Token', symbol: 'TEST', decimals: 6, price_usd: '0.42', total_reserve_in_usd: '250000', fdv_usd: '4200000', volume_usd: { h24: '90000' } },
+        relationships: { top_pools: { data: [{ id: 'solana_small', type: 'pool' }, { id: 'solana_main', type: 'pool' }] } },
+      },
+      included: [
+        { id: 'solana_small', type: 'pool', attributes: { address: 'smallPoolAddr', name: 'TEST / USDC', pool_created_at: '2026-11-01T00:00:00Z', reserve_in_usd: '12000', volume_usd: { h24: '5000' }, price_change_percentage: { h24: '-2.1' }, transactions: { h24: { buys: 14, sells: 9 } } }, relationships: { dex: { data: { id: 'orca' } } } },
+        { id: 'solana_main', type: 'pool', attributes: { address: 'mainPoolAddr', name: 'TEST / SOL', pool_created_at: '2026-10-15T00:00:00Z', reserve_in_usd: '238000', volume_usd: { h24: '85000' }, price_change_percentage: { h24: '8.4' }, transactions: { h24: { buys: 320, sells: 210 } } }, relationships: { dex: { data: { id: 'raydium' } } } },
+      ],
+    });
+  };
+  const evidence = await getTokenEvidence(MINT, { env: { SOLANA_RPC_URL: 'https://rpc.test', COINGECKO_API_KEY: 'test-key', COINGECKO_API_BASE_URL: 'https://cg.test/api/v3' }, fetchImpl });
+  assert.equal(evidence.pools.length, 2);
+  assert.equal(evidence.pools[0].dex, 'raydium');
+  assert.equal(evidence.pools[0].createdAt, '2026-10-15T00:00:00Z');
+  assert.equal(evidence.pools[0].txns24hBuys, 320);
+  assert.equal(evidence.pools[0].txns24hSells, 210);
+  assert.equal(evidence.market.fdvUsd, '4200000');
+  assert.equal(evidence.market.priceChange24h, '8.4');
 });
 
 test('missing CoinGecko credentials become provider_error, not a negative token verdict', async () => {

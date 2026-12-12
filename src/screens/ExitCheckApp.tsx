@@ -10,9 +10,16 @@ import { Buffer } from 'buffer';
 import { useMobileWallet } from '@wallet-ui/react-native-kit';
 import { amountToAtomic, atomicToAmount, differencePercent, percentOfAtomic } from '../../shared/amounts.mjs';
 import { isSolanaAddress } from '../../shared/solana-address.mjs';
-import { api, type Portfolio, type Quote, type TokenEvidence } from '../api/client';
+import { api, type Portfolio, type Quote, type TokenEvidence, type TopPool } from '../api/client';
 import { addActivity, addWatch, readActivity, readWatches, saveWatches, type ActivityItem, type LocalWatch } from '../storage/localStore';
-import { SOL_MINT, theme } from '../theme';
+import { SOL_MINT, theme, USDC_MINT } from '../theme';
+
+const SAMPLE_MINTS = [
+  { label: 'JUP', mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' },
+  { label: 'BONK', mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
+  { label: 'USDC', mint: USDC_MINT },
+  { label: 'SOL', mint: SOL_MINT },
+] as const;
 
 const tabs = [
   { id: 'check', label: 'Check', symbol: '⌕' },
@@ -22,7 +29,24 @@ const tabs = [
 ] as const;
 type TabId = (typeof tabs)[number]['id'];
 
-type RoundTrip = { buy: Quote; sell: Quote | null; inputAtomic: string; deltaPercent: number | null };
+type RoundTrip = { buy: Quote; sell: Quote | null; inputAtomic: string; deltaPercent: number | null; fundingSymbol: 'SOL' | 'USDC'; fundingDecimals: number };
+
+function poolAgeLabel(createdAt?: string | null) {
+  if (!createdAt) return 'Age unknown';
+  const created = new Date(createdAt).getTime();
+  if (Number.isNaN(created)) return 'Age unknown';
+  const hours = Math.max(0, Math.floor((Date.now() - created) / 3600000));
+  if (hours < 24) return `${hours}h old`;
+  const days = Math.floor(hours / 24);
+  if (days < 365) return `${days}d old`;
+  return `${Math.floor(days / 365)}y+ old`;
+}
+function formatSignedPercent(value?: string | null) {
+  if (!value) return null;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return `${num > 0 ? '+' : ''}${num.toFixed(2)}%`;
+}
 
 function formatCompact(value: string | number | null | undefined, currency = false) {
   if (value === null || value === undefined || value === '') return '—';
@@ -171,6 +195,7 @@ function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
   const [token, setToken] = useState<TokenEvidence | null>(null);
   const [loading, setLoading] = useState(false);
   const [amount, setAmount] = useState('0.1');
+  const [fundingAsset, setFundingAsset] = useState<'SOL' | 'USDC'>('SOL');
   const [roundTrip, setRoundTrip] = useState<RoundTrip | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [error, setError] = useState('');
@@ -216,25 +241,30 @@ function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
       setQuoteError('Token decimals are unavailable, so ExitCheck cannot safely size this request.'); return;
     }
     const tokenDecimals = token.chain.decimals ?? token.market.decimals ?? 0;
+    const fundingMint = fundingAsset === 'SOL' ? SOL_MINT : USDC_MINT;
+    const fundingDecimals = fundingAsset === 'SOL' ? 9 : 6;
+    if (token.mint === fundingMint) {
+      setQuoteError(`Target mint is already ${fundingAsset}. Switch funding asset to rehearse a route.`); return;
+    }
     let inputAtomic: string;
-    try { inputAtomic = amountToAtomic(amount, 9); }
-    catch (amountError) { setQuoteError(amountError instanceof Error ? amountError.message : 'Enter a valid SOL amount.'); return; }
+    try { inputAtomic = amountToAtomic(amount, fundingDecimals); }
+    catch (amountError) { setQuoteError(amountError instanceof Error ? amountError.message : `Enter a valid ${fundingAsset} amount.`); return; }
     setQuoting(true); setQuoteError(''); setRoundTrip(null);
     try {
-      const buy = await api.quote(SOL_MINT, token.mint, inputAtomic);
+      const buy = await api.quote(fundingMint, token.mint, inputAtomic);
       if (buy.status !== 'quote_available' || !buy.outAmount) {
-        setRoundTrip({ buy, sell: null, inputAtomic, deltaPercent: null });
-        await onAddActivity({ id: `quote-${Date.now()}`, type: 'quote', title: 'Buy quote unavailable', detail: `${amount} SOL → ${token.token.symbol || shortAddress(token.mint)}`, createdAt: new Date().toISOString(), status: 'no_quote' });
+        setRoundTrip({ buy, sell: null, inputAtomic, deltaPercent: null, fundingSymbol: fundingAsset, fundingDecimals });
+        await onAddActivity({ id: `quote-${Date.now()}`, type: 'quote', title: 'Buy quote unavailable', detail: `${amount} ${fundingAsset} → ${token.token.symbol || shortAddress(token.mint)}`, createdAt: new Date().toISOString(), status: 'no_quote' });
         return;
       }
-      const sell = await api.quote(token.mint, SOL_MINT, buy.outAmount);
+      const sell = await api.quote(token.mint, fundingMint, buy.outAmount);
       const deltaPercent = sell.status === 'quote_available' && sell.outAmount ? differencePercent(inputAtomic, sell.outAmount) : null;
-      setRoundTrip({ buy, sell, inputAtomic, deltaPercent });
-      await onAddActivity({ id: `quote-${Date.now()}`, type: 'quote', title: 'Buy / reverse quote', detail: `${amount} SOL → ${atomicToAmount(buy.outAmount, tokenDecimals, 6)} ${token.token.symbol || 'tokens'}`, createdAt: new Date().toISOString(), status: sell.status === 'quote_available' ? 'quote_available' : 'partial_data' });
+      setRoundTrip({ buy, sell, inputAtomic, deltaPercent, fundingSymbol: fundingAsset, fundingDecimals });
+      await onAddActivity({ id: `quote-${Date.now()}`, type: 'quote', title: 'Buy / reverse quote', detail: `${amount} ${fundingAsset} → ${atomicToAmount(buy.outAmount, tokenDecimals, 6)} ${token.token.symbol || 'tokens'}`, createdAt: new Date().toISOString(), status: sell.status === 'quote_available' ? 'quote_available' : 'partial_data' });
     } catch (quoteRequestError) {
       setQuoteError(quoteRequestError instanceof Error ? quoteRequestError.message : 'Quote request failed.');
     } finally { setQuoting(false); }
-  }, [amount, onAddActivity, token]);
+  }, [amount, fundingAsset, onAddActivity, token]);
 
   const tokenDecimals = token?.chain.decimals ?? token?.market.decimals ?? null;
   const title = token?.token.name || token?.token.symbol || 'Token evidence';
@@ -267,6 +297,14 @@ function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
           </Pressable>
         </View>
         {!!error && <InlineMessage tone="danger" text={error} />}
+        <View style={styles.sampleRow}>
+          <Text style={styles.sampleLabel}>QUICK EXAMPLES:</Text>
+          {SAMPLE_MINTS.map((item) => (
+            <Pressable key={item.label} onPress={() => { setMint(item.mint); setError(''); }} style={styles.sampleChip}>
+              <Text style={styles.sampleChipText}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
         <Text style={styles.helperText}>Only the full mint identifies an asset. A name, ticker, image, or QR label can be copied.</Text>
       </Panel>
 
@@ -287,8 +325,24 @@ function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
               <Metric label="POOL RESERVE" value={formatCompact(token.market.reserveUsd, true)} />
               <Metric label="24H VOLUME" value={formatCompact(token.market.volume24hUsd, true)} />
             </View>
+            {(formatSignedPercent(token.market.priceChange24h) || token.market.fdvUsd || token.market.marketCapUsd) && (
+              <View style={styles.subMetricRow}>
+                {formatSignedPercent(token.market.priceChange24h) && (
+                  <Text style={[styles.subMetricText, Number(token.market.priceChange24h) < 0 ? styles.negText : styles.posText]}>
+                    24h {formatSignedPercent(token.market.priceChange24h)}
+                  </Text>
+                )}
+                {token.market.marketCapUsd && Number(token.market.marketCapUsd) > 0 ? (
+                  <Text style={styles.subMetricMuted}>MCap {formatCompact(token.market.marketCapUsd, true)}</Text>
+                ) : token.market.fdvUsd ? (
+                  <Text style={styles.subMetricMuted}>FDV {formatCompact(token.market.fdvUsd, true)}</Text>
+                ) : null}
+              </View>
+            )}
             <Text style={styles.attribution}>Data provided by CoinGecko</Text>
           </Panel>
+
+          <PoolsPanel pools={token.pools || []} />
 
           <Panel style={styles.evidencePanel}>
             <View style={styles.sectionHeadRow}><Text style={styles.panelTitle}>What the sources say</Text><Text style={styles.panelEyebrow}>NO COMPOSITE SCORE</Text></View>
@@ -304,8 +358,15 @@ function CheckScreen({ onAddWatch, onAddActivity, showToast }: {
 
           <Panel style={styles.quotePanel}>
             <View style={styles.sectionHeadRow}><View><Text style={styles.panelEyebrow}>03 — AMOUNT-SPECIFIC ROUTE</Text><Text style={styles.panelTitle}>Rehearse a buy</Text></View><StatusPill label="QUOTE ONLY" tone="neutral" /></View>
-            <Text style={styles.helperText}>Set an amount in SOL. ExitCheck requests a buy quote, then a separate reverse quote for the exact token amount returned.</Text>
-            <View style={styles.amountEntryRow}><View style={styles.amountInputWrap}><TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" style={styles.amountInput} placeholder="0.1" placeholderTextColor={theme.subtle} /><Text style={styles.amountUnit}>SOL</Text></View><Pressable onPress={runRehearsal} disabled={quoting} style={[styles.quoteButton, quoting && styles.disabledButton]}>{quoting ? <ActivityIndicator size="small" color={theme.bg} /> : <Text style={styles.primaryButtonText}>Get route ↗</Text>}</Pressable></View>
+            <Text style={styles.helperText}>Choose SOL or USDC and an exact amount. ExitCheck requests a buy quote, then a separate reverse quote for the exact token amount returned.</Text>
+            <View style={styles.fundingToggleRow}>
+              {(['SOL', 'USDC'] as const).map((asset) => (
+                <Pressable key={asset} onPress={() => { setFundingAsset(asset); setRoundTrip(null); setQuoteError(''); }} style={[styles.fundingChip, fundingAsset === asset && styles.fundingChipActive]}>
+                  <Text style={[styles.fundingChipText, fundingAsset === asset && styles.fundingChipTextActive]}>{asset}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.amountEntryRow}><View style={styles.amountInputWrap}><TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" style={styles.amountInput} placeholder={fundingAsset === 'SOL' ? '0.1' : '25'} placeholderTextColor={theme.subtle} /><Text style={styles.amountUnit}>{fundingAsset}</Text></View><Pressable onPress={runRehearsal} disabled={quoting} style={[styles.quoteButton, quoting && styles.disabledButton]}>{quoting ? <ActivityIndicator size="small" color={theme.bg} /> : <Text style={styles.primaryButtonText}>Get route ↗</Text>}</Pressable></View>
             {!!quoteError && <InlineMessage tone="danger" text={quoteError} />}
             {roundTrip && <RoundTripCard result={roundTrip} tokenSymbol={token.token.symbol || 'TOKEN'} tokenDecimals={tokenDecimals ?? 0} />}
             <Text style={styles.quoteFootnote}>Quotes can change, expire, or fail before execution. No transaction is created or sent here.</Text>
@@ -331,17 +392,59 @@ function quoteMeta(quote: Quote) {
   return [quote.provider, route, impact, fee, timeAgo(quote.requestedAt)].filter(Boolean).join(' · ');
 }
 
+function PoolsPanel({ pools }: { pools: TopPool[] }) {
+  return (
+    <Panel style={styles.poolsPanel}>
+      <View style={styles.sectionHeadRow}>
+        <View>
+          <Text style={styles.panelEyebrow}>02B — LIQUIDITY POOLS & AGE</Text>
+          <Text style={styles.panelTitle}>Indexed DEX pools</Text>
+        </View>
+        <Text style={styles.attributionInline}>Data provided by CoinGecko</Text>
+      </View>
+      {pools.length ? (
+        pools.map((pool, index) => {
+          const buys = pool.txns24hBuys ?? 0;
+          const sells = pool.txns24hSells ?? 0;
+          const totalTxns = buys + sells;
+          const buyPct = totalTxns > 0 ? Math.round((buys / totalTxns) * 100) : null;
+          return (
+            <View key={pool.id || pool.address || String(index)} style={[styles.poolRow, index === 0 && styles.poolRowFirst]}>
+              <View style={styles.poolTopRow}>
+                <Text style={styles.poolName}>{pool.name || 'Pool'}</Text>
+                <Text style={styles.poolBadge}>{(pool.dex || 'DEX').toUpperCase()} · {poolAgeLabel(pool.createdAt)}</Text>
+              </View>
+              <View style={styles.poolMetricsRow}>
+                <Text style={styles.poolMetricText}>Reserve {formatCompact(pool.reserveUsd, true)}</Text>
+                <Text style={styles.poolMetricText}>24h Vol {formatCompact(pool.volume24hUsd, true)}</Text>
+                {totalTxns > 0 && <Text style={styles.poolMetricText}>{buys}B / {sells}S</Text>}
+              </View>
+              {buyPct !== null && (
+                <View style={styles.txnBarTrack}>
+                  <View style={[styles.txnBarBuy, { width: `${buyPct}%` }]} />
+                </View>
+              )}
+            </View>
+          );
+        })
+      ) : (
+        <Text style={styles.helperText}>No indexed pool breakdown returned by CoinGecko for this mint.</Text>
+      )}
+    </Panel>
+  );
+}
+
 function RoundTripCard({ result, tokenSymbol, tokenDecimals }: { result: RoundTrip; tokenSymbol: string; tokenDecimals: number }) {
   const buy = result.buy;
   const sell = result.sell;
   const buyOut = buy.outAmount ? atomicToAmount(buy.outAmount, tokenDecimals, 6) : null;
-  const sellOut = sell?.outAmount ? atomicToAmount(sell.outAmount, 9, 6) : null;
+  const sellOut = sell?.outAmount ? atomicToAmount(sell.outAmount, result.fundingDecimals, 6) : null;
   const isNegative = result.deltaPercent !== null && result.deltaPercent < 0;
   return (
     <View style={styles.roundTripBox}>
       <View style={styles.quoteStep}><View style={styles.stepDot}><Text style={styles.stepDotText}>A</Text></View><View style={styles.quoteStepBody}><Text style={styles.quoteStepLabel}>BUY ESTIMATE</Text><Text style={styles.quoteStepValue}>{buyOut ? `${Number(buyOut).toLocaleString('en-US', { maximumFractionDigits: 6 })} ${tokenSymbol}` : 'No quote returned'}</Text><Text style={styles.quoteStepMeta}>{quoteMeta(buy)}</Text></View><StatusPill label={buy.status === 'quote_available' ? 'ROUTE' : 'NO ROUTE'} tone={buy.status === 'quote_available' ? 'good' : 'warn'} /></View>
       <View style={styles.quoteConnector}><View style={styles.quoteConnectorLine} /></View>
-      <View style={styles.quoteStep}><View style={[styles.stepDot, styles.stepDotAlt]}><Text style={styles.stepDotText}>B</Text></View><View style={styles.quoteStepBody}><Text style={styles.quoteStepLabel}>INDEPENDENT REVERSE QUOTE</Text><Text style={styles.quoteStepValue}>{sellOut ? `${Number(sellOut).toLocaleString('en-US', { maximumFractionDigits: 6 })} SOL` : 'No reverse quote returned'}</Text><Text style={styles.quoteStepMeta}>{sell ? quoteMeta(sell) : 'Not requested because buy quote was unavailable'}</Text></View><StatusPill label={sell?.status === 'quote_available' ? 'ROUTE' : 'UNKNOWN'} tone={sell?.status === 'quote_available' ? 'good' : 'warn'} /></View>
+      <View style={styles.quoteStep}><View style={[styles.stepDot, styles.stepDotAlt]}><Text style={styles.stepDotText}>B</Text></View><View style={styles.quoteStepBody}><Text style={styles.quoteStepLabel}>INDEPENDENT REVERSE QUOTE</Text><Text style={styles.quoteStepValue}>{sellOut ? `${Number(sellOut).toLocaleString('en-US', { maximumFractionDigits: 6 })} ${result.fundingSymbol}` : 'No reverse quote returned'}</Text><Text style={styles.quoteStepMeta}>{sell ? quoteMeta(sell) : 'Not requested because buy quote was unavailable'}</Text></View><StatusPill label={sell?.status === 'quote_available' ? 'ROUTE' : 'UNKNOWN'} tone={sell?.status === 'quote_available' ? 'good' : 'warn'} /></View>
       {result.deltaPercent !== null && <View style={styles.roundTripDelta}><Text style={styles.roundTripDeltaLabel}>ESTIMATED ROUND-TRIP DIFFERENCE</Text><Text style={[styles.roundTripDeltaValue, { color: isNegative ? theme.warning : theme.success }]}>{result.deltaPercent > 0 ? '+' : ''}{result.deltaPercent.toFixed(2)}%</Text></View>}
       <Text style={styles.quoteFootnote}>Two separate requests. The comparison is not a realized loss or a promise of future sellability; all unrepresented fees and execution changes may affect the outcome.</Text>
     </View>
@@ -587,6 +690,31 @@ const styles = StyleSheet.create({
   bottomNav: { height: 70, flexDirection: 'row', backgroundColor: '#0A0F15', borderTopWidth: 1, borderTopColor: theme.border, paddingBottom: Platform.OS === 'android' ? 4 : 8, paddingTop: 8 }, navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 }, navIcon: { fontSize: 19, color: theme.subtle }, navIconActive: { color: theme.accent }, navLabel: { color: theme.subtle, fontSize: 8, fontWeight: '700', letterSpacing: 0.3 }, navLabelActive: { color: theme.text }, navActiveDot: { width: 3, height: 3, borderRadius: 2, backgroundColor: theme.accent, marginTop: 1 },
   toast: { position: 'absolute', bottom: 83, alignSelf: 'center', maxWidth: '88%', backgroundColor: '#1B2820', borderWidth: 1, borderColor: 'rgba(199,243,107,0.2)', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 11 }, toastText: { color: theme.text, fontSize: 10, fontWeight: '700' },
   scannerRoot: { flex: 1, backgroundColor: theme.bg, paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 30, paddingHorizontal: 20 }, scannerHeader: { gap: 9, paddingVertical: 20 }, scannerClose: { color: theme.accent, fontWeight: '900', letterSpacing: 1, fontSize: 10 }, scannerTitle: { color: theme.text, fontSize: 24, fontWeight: '800' }, cameraFrame: { flex: 1, marginVertical: 22, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(199,243,107,0.3)', alignItems: 'center', justifyContent: 'center' }, scanGuide: { width: 235, height: 235, borderWidth: 2, borderColor: theme.accent, borderRadius: 20, backgroundColor: 'transparent' }, cameraHint: { color: theme.text, backgroundColor: 'rgba(7,10,15,0.75)', paddingHorizontal: 13, paddingVertical: 9, borderRadius: 8, position: 'absolute', bottom: 22, fontSize: 10 }, cameraPermission: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 14, paddingHorizontal: 20 }, cameraPermissionIcon: { color: theme.accent, fontSize: 44 },
+  sampleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 12, marginBottom: 8 },
+  sampleLabel: { color: theme.subtle, fontSize: 8, fontWeight: '800', letterSpacing: 0.8 },
+  sampleChip: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 7, backgroundColor: '#0B1118', borderWidth: 1, borderColor: theme.border },
+  sampleChipText: { color: theme.accent, fontSize: 9, fontWeight: '800' },
+  subMetricRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 },
+  subMetricText: { fontSize: 10, fontWeight: '800' },
+  posText: { color: theme.success },
+  negText: { color: theme.warning },
+  subMetricMuted: { color: theme.muted, fontSize: 10, fontWeight: '600' },
+  poolsPanel: { gap: 10 },
+  attributionInline: { color: theme.subtle, fontSize: 8 },
+  poolRow: { borderTopWidth: 1, borderTopColor: theme.border, paddingTop: 10, gap: 6 },
+  poolRowFirst: { borderTopWidth: 0, paddingTop: 2 },
+  poolTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  poolName: { color: theme.text, fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  poolBadge: { color: theme.blue, fontSize: 8, fontWeight: '800', letterSpacing: 0.7 },
+  poolMetricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  poolMetricText: { color: theme.muted, fontSize: 10 },
+  txnBarTrack: { height: 4, borderRadius: 2, backgroundColor: 'rgba(241,139,139,0.28)', overflow: 'hidden', marginTop: 2 },
+  txnBarBuy: { height: '100%', backgroundColor: theme.success },
+  fundingToggleRow: { flexDirection: 'row', gap: 8 },
+  fundingChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: theme.border, backgroundColor: '#0B1118' },
+  fundingChipActive: { borderColor: 'rgba(199,243,107,0.35)', backgroundColor: 'rgba(199,243,107,0.09)' },
+  fundingChipText: { color: theme.subtle, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
+  fundingChipTextActive: { color: theme.accent },
 });
 
 declare global { var __exitCheckPendingMint: string | undefined; }

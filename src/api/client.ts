@@ -1,6 +1,18 @@
 import Constants from 'expo-constants';
 
 export type ProviderStatus = 'available' | 'not_listed' | 'unverified' | 'warning_signal' | 'quote_available' | 'no_quote' | 'provider_error' | 'partial_data' | 'unsupported' | 'not_found';
+export type TopPool = {
+  id: string | null;
+  address: string | null;
+  name: string | null;
+  dex: string | null;
+  createdAt: string | null;
+  reserveUsd: string | null;
+  volume24hUsd: string | null;
+  priceChange24h: string | null;
+  txns24hBuys: number | null;
+  txns24hSells: number | null;
+};
 export type TokenEvidence = {
   network: string;
   mint: string;
@@ -8,7 +20,8 @@ export type TokenEvidence = {
   status: ProviderStatus;
   token: { name: string | null; symbol: string | null; decimals: number | null; imageUrl: string | null };
   chain: { status: ProviderStatus; program: string | null; decimals: number | null; initialized: boolean | null; mintAuthorityPresent: boolean | null; freezeAuthorityPresent: boolean | null; error?: string | null };
-  market: { status: ProviderStatus; name: string | null; symbol: string | null; decimals: number | null; imageUrl: string | null; priceUsd: string | null; reserveUsd: string | null; volume24hUsd: string | null; marketCapUsd: string | null; topPoolIds: string[]; sourceUpdatedAt: string | null; error?: string | null };
+  market: { status: ProviderStatus; name: string | null; symbol: string | null; decimals: number | null; imageUrl: string | null; priceUsd: string | null; reserveUsd: string | null; volume24hUsd: string | null; marketCapUsd: string | null; fdvUsd?: string | null; priceChange24h?: string | null; topPoolIds: string[]; sourceUpdatedAt: string | null; error?: string | null };
+  pools?: TopPool[];
   info: { status: ProviderStatus; coingeckoId: string | null; gtScore: number | null; websites: string[]; twitterHandle: string | null; description: string | null; error?: string | null };
   attribution: string;
   caveat: string;

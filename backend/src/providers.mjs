@@ -83,11 +83,12 @@ export async function getTokenEvidence(mint, { env = process.env, fetchImpl = fe
     chain = { ...chain, error: error.message || 'Solana RPC request failed.' };
   }
 
-  let market = { status: 'provider_error', name: null, symbol: null, decimals: null, imageUrl: null, priceUsd: null, reserveUsd: null, volume24hUsd: null, marketCapUsd: null, topPoolIds: [], sourceUpdatedAt: null, error: null };
+  let market = { status: 'provider_error', name: null, symbol: null, decimals: null, imageUrl: null, priceUsd: null, reserveUsd: null, volume24hUsd: null, marketCapUsd: null, fdvUsd: null, priceChange24h: null, topPoolIds: [], sourceUpdatedAt: null, error: null };
+  let pools = [];
   let info = { status: 'unavailable', coingeckoId: null, gtScore: null, websites: [], twitterHandle: null, description: null, sourceUpdatedAt: null, error: null };
   const encodedMint = encodeURIComponent(mint);
   const [dataResult, infoResult] = await Promise.allSettled([
-    coingeckoRequest(`/onchain/networks/${CG_NETWORK}/tokens/${encodedMint}`, env, fetchImpl),
+    coingeckoRequest(`/onchain/networks/${CG_NETWORK}/tokens/${encodedMint}?include=top_pools`, env, fetchImpl),
     coingeckoRequest(`/onchain/networks/${CG_NETWORK}/tokens/${encodedMint}/info`, env, fetchImpl),
   ]);
 
@@ -95,6 +96,25 @@ export async function getTokenEvidence(mint, { env = process.env, fetchImpl = fe
     const payload = dataResult.value;
     const attributes = getAttributes(payload);
     if (attributes) {
+      const includedPools = Array.isArray(payload?.included)
+        ? payload.included
+            .filter((item) => item?.type === 'pool' && item?.attributes)
+            .map((item) => ({
+              id: item.id || null,
+              address: typeof item.attributes.address === 'string' ? item.attributes.address : null,
+              name: typeof item.attributes.name === 'string' ? item.attributes.name : null,
+              dex: typeof item.relationships?.dex?.data?.id === 'string' ? item.relationships.dex.data.id : null,
+              createdAt: typeof item.attributes.pool_created_at === 'string' ? item.attributes.pool_created_at : null,
+              reserveUsd: item.attributes.reserve_in_usd ?? null,
+              volume24hUsd: item.attributes.volume_usd?.h24 ?? null,
+              priceChange24h: item.attributes.price_change_percentage?.h24 ?? null,
+              txns24hBuys: typeof item.attributes.transactions?.h24?.buys === 'number' ? item.attributes.transactions.h24.buys : null,
+              txns24hSells: typeof item.attributes.transactions?.h24?.sells === 'number' ? item.attributes.transactions.h24.sells : null,
+            }))
+            .sort((a, b) => (Number(b.reserveUsd) || 0) - (Number(a.reserveUsd) || 0))
+            .slice(0, 3)
+        : [];
+      pools = includedPools;
       market = {
         status: 'available',
         name: typeof attributes.name === 'string' ? attributes.name : null,
@@ -105,6 +125,8 @@ export async function getTokenEvidence(mint, { env = process.env, fetchImpl = fe
         reserveUsd: attributes.total_reserve_in_usd ?? null,
         volume24hUsd: attributes.volume_usd?.h24 ?? null,
         marketCapUsd: attributes.market_cap_usd ?? null,
+        fdvUsd: attributes.fdv_usd ?? null,
+        priceChange24h: attributes.price_change_percentage?.h24 ?? includedPools[0]?.priceChange24h ?? null,
         topPoolIds: (payload?.data?.relationships?.top_pools?.data || []).map((pool) => pool.id).filter(Boolean),
         sourceUpdatedAt: attributes.last_trade_timestamp && Number.isFinite(Number(attributes.last_trade_timestamp)) ? new Date(Number(attributes.last_trade_timestamp) * 1000).toISOString() : null,
         error: null,
@@ -142,6 +164,7 @@ export async function getTokenEvidence(mint, { env = process.env, fetchImpl = fe
     token: { name: market.name || null, symbol: market.symbol || null, decimals, imageUrl: market.imageUrl || null },
     chain,
     market,
+    pools,
     info,
     attribution: 'Data provided by CoinGecko',
     caveat: 'Market indexing and mint-account facts are separate evidence sources. Neither is a token-safety verdict.',
