@@ -107,17 +107,24 @@ node --env-file=backend/.env backend/src/server.mjs
 ```
 Health check: `curl http://localhost:8787/health`
 
-### 3. Deploy the backend (optional, for 24/7 judge testing)
-A [render.yaml](render.yaml) blueprint is included at the repository root. Connect the repo on Render, set `COINGECKO_API_KEY`, `JUPITER_API_KEY`, and `SOLANA_RPC_URL` in the environment dashboard, and point `EXPO_PUBLIC_API_BASE_URL` in `.env` to the deployed `https://` URL before building the APK.
+### 3. Live backend (already deployed on Railway)
+The production backend is live on Railway:
+- Health check: `https://outway-production.up.railway.app/health`
+
+To deploy your own instance, a [render.yaml](render.yaml) blueprint is included at the repository root (or connect the repo on Railway with root directory `/` and start command `node backend/src/server.mjs`). Set `COINGECKO_API_KEY`, `JUPITER_API_KEY`, `SOLANA_RPC_URL`, and `SESSION_SECRET` in the host dashboard, then point `EXPO_PUBLIC_API_BASE_URL` in `.env` (and `extra.apiBaseUrl` in `app.json`) to your deployed `https://` URL before building the APK.
 
 ### 4. Configure and run the Android app
-Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_BASE_URL` (use `http://10.0.2.2:8787` for an Android emulator, your LAN IP for local Wi-Fi testing, or your deployed HTTPS URL for standalone APKs).
+The repo already points `extra.apiBaseUrl` in `app.json` to the live Railway backend (`https://outway-production.up.railway.app`). For local development against your own backend, copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_BASE_URL` (`http://10.0.2.2:8787` for an Android emulator or your LAN IP for Wi-Fi testing).
 
 Build an Android APK via EAS Cloud (no local Android Studio required):
 ```bash
 npx eas-cli login
 npx eas-cli build --platform android --profile preview
 ```
+On Windows with a relocated `Documents` junction, run `npx eas-cli build` from the real target path with `EAS_SKIP_AUTO_FINGERPRINT=1`.
+
+### Testing tip for MWA wallets
+Install **Phantom** or **Solflare** on your Android device (or use a Solana Seeker with Seed Vault). Unlock your wallet app before tapping **Connect with MWA** or **Sign ownership message** for the smoothest popup. Because `outway.app` is a placeholder domain without a hosted Digital Asset Links file, Phantom displays an unverified-app warning on the hackathon APK; tapping Connect proceeds normally on Solana mainnet.
 Or build locally if JDK 17+ and Android SDK are installed:
 ```bash
 npm run android

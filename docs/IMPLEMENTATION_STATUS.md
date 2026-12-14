@@ -1,57 +1,36 @@
-# ExitCheck implementation and verification status
+# Outway implementation and verification status
 
-**Prepared:** 10 December 2026  
-**Product source:** `ExitCheck — Product and Build Blueprint.md` supplied by the project owner.
+**Updated:** 14 December 2026  
+**Project root:** Official Solana Mobile `expo-kit-wallet` template (`gh:solana-mobile/templates/mobile/expo-kit-wallet`)  
+**Live API:** `https://outway-production.up.railway.app` (Railway, Node.js HTTP server)
 
-## Implemented in this handover
+## Implemented
 
-- Native React Native/Expo Android project structure; no WebView/PWA wrapper.
-- Dark premium mobile design system, custom icon/adaptive icon, four-tab navigation, animated Check-screen entrance, responsive scroll-based screens, status pills, loading/empty/error states, QR scanning UI, and micro-interaction affordances.
-- Exact mint entry and base58/32-byte validation.
-- Backend Solana `getAccountInfo` mint facts including program owner, decimals, initialized flag, and mint/freeze authority presence.
-- Backend CoinGecko token data and token-info adapters with distinct `available`, `not_listed`, `provider_error`, and `partial_data` outcomes.
-- CoinGecko attribution shown on the market evidence panel.
-- Backend Jupiter Swap API V2 `/order` quote-only adapter with exact integer amount string; no `taker` is sent and transaction is never created.
-- Client buy quote followed by a separately requested reverse quote for the exact first-quote output; difference uses BigInt atomic units.
-- MWA connect/disconnect hook integration and a server nonce-based, human-readable message-signature verification flow, including app origin binding and short-lived signed session verification. Signing is not conflated with transaction approval.
-- Wallet portfolio read endpoint for native SOL balance and Token/Token-2022 parsed token accounts.
-- Position-level exit estimate controls for 25%, 50%, and 100% of each returned holding, using exact integer atomic units and a current Jupiter quote.
-- Device-local watch and activity storage, plus watch pause/resume/delete.
-- Supabase-oriented schema draft for wallet links, watches, observations, and notification events.
-- Automated Node tests for shared amount/address domain logic.
+- **Official template foundation:** Scaffolded via `npx solana-mobile@latest create`, using `expo-router/entry`, `polyfill.js` (`react-native-quick-crypto` + `Buffer`), `ClusterProvider` (defaulting to `solana:mainnet`), and `MobileWalletProvider` (`@wallet-ui/react-native-kit`).
+- **Branding & onboarding:** Renamed to **Outway** (`app.outway.mobile`, `versionCode: 2`), custom 1024x1024 PNG app/adaptive icons, dark graphite-and-lime design system, skippable first-launch onboarding modal, and header `?` help button.
+- **Exact-mint token check & QR scanner:** Base58 32-byte address validation, quick example chips (`JUP`, `BONK`, `USDC`, `SOL`), camera QR scanning (`expo-camera`), copyable mint, and distinct provider states (`available`, `not_listed`, `provider_error`, `partial_data`, `not_found`, `unsupported`).
+- **CoinGecko Onchain intelligence:** Token data via `GET /onchain/networks/solana/tokens/{mint}?include=top_pools` and `/info` on the backend. Displays price, total reserve, 24h volume, 24h change, market cap/FDV, and top 3 DEX pools sorted by reserve with pool age and 24h buy/sell ratio bars. Visible `"Data provided by CoinGecko"` attribution sits beside market and pool panels.
+- **Jupiter Swap API V2 quote & execution:**
+  - Quote-only rehearsal (`SOL` or `USDC` toggle) with independent reverse quote using exact `BigInt` atomic units.
+  - Separate user-approved swap flow (`POST /api/swap/order` with `taker` + `@solana/kit` `getTransactionCodec()` + MWA `signTransactions()` + `POST /api/swap/execute`) with distinct `confirmed` / `failed` / `submitted` / `unknown` states and Solscan links.
+- **Wallet holdings & Token-2022 coverage:** Backend `GET /api/portfolio` reads native SOL and parsed accounts for both classic SPL Token (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and Token-2022 (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) via Helius RPC. Includes 25%, 50%, and 100% position exit quote controls.
+- **Wallet ownership signing & synced threshold alerts:** MWA `signMessages` verifies a one-time human-readable nonce (`POST /api/watch/nonce` and `/api/watch/verify`) with replay rejection. Authenticated watch CRUD (`GET/POST /api/watches`, `PATCH/DELETE /api/watches/:id`, `POST /api/watches/evaluate`) persists to `backend/data/watches.json`, evaluates CoinGecko reserve/price drop thresholds with 15-minute cooldown deduplication, isolates `provider_error` from market alerts, and dispatches Expo Push Notifications with mint deep-linking.
+- **Human-readable errors & modal layout:** `friendlyError()` translates network, timeout, and Android MWA session errors into plain English; `fullWidthPrimaryButton` keeps action buttons visible inside vertical cards and modals.
 
-## Verification performed here
+## Verification performed
 
 | Check | Result | Notes |
 |---|---|---|
-| Node runtime | Pass | Node v22.16.0, above Expo SDK 58's documented minimum 22.13.x. |
-| Java runtime | Pass | OpenJDK 21. |
-| Android SDK / ADB / Gradle availability | Not available | No `adb` or `gradle` command detected. Native build/install cannot be run in this workspace. |
-| npm registry access | Blocked | `registry.npmjs.org` DNS lookup returned `EAI_AGAIN`; dependencies could not be installed here, so no npm lockfile was generated. Run `npm install` in a network-enabled environment and commit the resulting lockfile. |
-| Automated Node tests | Pass | 12 tests, 0 failures, including provider normalization and a real Ed25519 nonce/signature round-trip with replay rejection. `npm test` can be re-run without Expo dependencies. |
-| TypeScript/TSX parse | Pass | 5 source files transpiled with the installed TypeScript compiler; semantic typecheck still requires installed project dependencies. |
-| Local API smoke test | Pass | `/health` returned 200; malformed mint and quote inputs returned 400 with validation messages. |
-| Expo typecheck / Expo Doctor | Not run | Requires installed app dependencies. |
-| APK build | Not run | Requires Android SDK/Gradle or EAS build credentials/network. |
-| Live CoinGecko/Jupiter/RPC calls | Not run | No project API credentials; outbound provider requests unavailable from this environment. |
-| MWA connect/sign/reject/reconnect | Not run | Requires Android custom development build plus compatible MWA wallet. |
-| Seeker device validation | Not run | Requires physical Seeker hardware. |
+| Automated Node tests (`npm test`) | Pass | 16/16 passing (`domain.test.mjs`, `providers.test.mjs`, `wallet-auth.test.mjs`, `phase3.test.mjs`). |
+| TypeScript check (`npm run typecheck`) | Pass | `tsc --noEmit` exited with 0 errors. |
+| Android native prebuild | Pass | `npx expo prebuild --platform android --no-install` succeeded cleanly. |
+| Live Railway backend | Pass | `/health` returned `200` with CoinGecko, Jupiter, and Helius configured; `/api/token` (JUP) returned `available` with 3 pools. |
+| Live Helius portfolio RPC | Pass | Returned full coverage across SPL Token and Token-2022 after fixing the Token-2022 program ID typo. |
+| EAS Android APK build (`preview`) | Pass | Built via EAS Cloud (`@thewebwizard00/outway-seeker`), installed and tested on physical Android phone with Phantom. |
+| On-device Check, Pools, Quote, Portfolio | Pass | Verified on physical Android phone: CoinGecko pools/age, Jupiter V2 buy/reverse quote (`1.5 SOL -> 87.11331 USDC`, `-0.02%`), and full-coverage RPC holdings. |
 
-## Intentionally incomplete (not represented as working)
+## Remaining post-hackathon items
 
-1. Cloud watch create/edit/pause/delete persistence. The schema is supplied; the endpoint responds with a clear not-enabled response rather than pretending to save.
-2. Scheduled market polling, quota budgeting, observations, deduplication/cooldowns, push notification registration/delivery, quiet hours, and notification history.
-3. Jupiter transaction construction, wallet-reviewed signing, `/execute`, confirmed status, and explorer links. Current app is quote-only.
-4. Full SPL/Token-2022 edge-case coverage, token extensions, holder distribution, full pool-detail/OHLCV, and richer authority/metadata signals.
-5. Complete onboarding, share-intent intake, source/diagnostics settings screen, and release branding identity proof (Digital Asset Links).
-
-## Immediate handoff checklist
-
-1. Install Node 22.13+, Android Studio/SDK, and JDK compatible with Expo SDK 58 / React Native 0.88.
-2. Run `npm install`, `npx expo install --fix`, `npx expo-doctor`, `npm test`, and `npm run typecheck`.
-3. Add a CoinGecko key with required endpoint access and a supported RPC provider to the backend `.env`.
-4. Start backend and set the app's reachable `EXPO_PUBLIC_API_BASE_URL`.
-5. Run `npm run android` to create/install the custom development build; do not use Expo Go for MWA.
-6. Test with Mock MWA Wallet/Fake Wallet: connect, sign ownership message, reject, reconnect, and disconnect.
-7. Validate the same APK on a Seeker device; replace the placeholder identity domain and configure Digital Asset Links before judging/release.
-8. Finish cloud watch persistence/worker/push only after explicit quota and privacy decisions; add swap execution last.
+- Host `.well-known/assetlinks.json` on a controlled domain (`outway.app` replacement) to remove Phantom's unverified-app warning.
+- Optionally migrate `backend/data/watches.json` to the supplied Supabase/Postgres schema (`backend/sql/001_initial_schema.sql`).
+- Validate on physical Solana Seeker hardware (Seed Vault) when available.
