@@ -97,6 +97,30 @@ function getMintFromQr(raw: string) {
   const candidate = trimmed.startsWith('solana:') ? trimmed.slice('solana:'.length).split(/[?&]/)[0] : trimmed;
   return isSolanaAddress(candidate) ? candidate : null;
 }
+function friendlyError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  const lower = raw.toLowerCase();
+  if (!raw.trim()) return fallback;
+  if (lower.includes('unknownhostexception') || lower.includes('unable to resolve host') || lower.includes('network request failed') || lower.includes('fetch failed')) {
+    return 'Cannot reach Outway right now. Check your internet connection and try again.';
+  }
+  if (lower.includes('aborterror') || lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Request took too long. Check your connection and try again.';
+  }
+  if (lower.includes('cannot send in closed') || lower.includes('websocket')) {
+    return 'Your wallet closed the session before approval. Unlock your wallet and tap again.';
+  }
+  if (lower.includes('cancellationexception') || lower.includes('cancelled') || lower.includes('canceled') || lower.includes('user rejected') || lower.includes('declined')) {
+    return 'Request was cancelled in your wallet. Tap again whenever you are ready.';
+  }
+  if (lower.includes('no wallet') || lower.includes('found no installed wallet') || lower.includes('activitynotfound')) {
+    return 'No compatible Solana wallet found on this device. Install Phantom or Solflare and try again.';
+  }
+  if (lower.includes('java.') || lower.includes('kotlin.') || lower.includes('exception:')) {
+    return fallback;
+  }
+  return raw;
+}
 
 export default function ExitCheckApp() {
   const [activeTab, setActiveTab] = useState<TabId>('check');
@@ -348,7 +372,7 @@ function CheckScreen({ onAddWatch, onAddActivity, onReviewSwap, showToast }: {
       setMint(candidate);
       await onAddActivity({ id: `check-${Date.now()}`, type: 'check', title: evidence.token.symbol || 'Token check', detail: shortAddress(candidate), createdAt: new Date().toISOString(), status: evidence.status });
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Could not retrieve token evidence.');
+      setError(friendlyError(requestError, 'Could not load token details right now. Please try again.'));
     } finally { setLoading(false); }
   }, [mint, onAddActivity]);
 
@@ -384,7 +408,7 @@ function CheckScreen({ onAddWatch, onAddActivity, onReviewSwap, showToast }: {
       setRoundTrip({ buy, sell, inputAtomic, deltaPercent, fundingSymbol: fundingAsset, fundingDecimals });
       await onAddActivity({ id: `quote-${Date.now()}`, type: 'quote', title: 'Buy / reverse quote', detail: `${amount} ${fundingAsset} → ${atomicToAmount(buy.outAmount, tokenDecimals, 6)} ${token.token.symbol || 'tokens'}`, createdAt: new Date().toISOString(), status: sell.status === 'quote_available' ? 'quote_available' : 'partial_data' });
     } catch (quoteRequestError) {
-      setQuoteError(quoteRequestError instanceof Error ? quoteRequestError.message : 'Quote request failed.');
+      setQuoteError(friendlyError(quoteRequestError, 'Could not fetch a quote right now. Please try again.'));
     } finally { setQuoting(false); }
   }, [amount, fundingAsset, onAddActivity, token]);
 
@@ -618,7 +642,7 @@ function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showTo
     if (!walletAddress) return;
     setLoading(true); setWalletError('');
     try { setPortfolio(await api.portfolio(walletAddress)); }
-    catch (error) { setWalletError(error instanceof Error ? error.message : 'Could not read wallet holdings.'); }
+    catch (error) { setWalletError(friendlyError(error, 'Could not read wallet holdings. Please try again.')); }
     finally { setLoading(false); setRefreshing(false); }
   }, [walletAddress]);
 
@@ -627,7 +651,7 @@ function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showTo
   const connectWallet = async () => {
     setWalletError('');
     try { await connect(); }
-    catch (error) { setWalletError(error instanceof Error ? error.message : 'Wallet connection was cancelled or failed.'); }
+    catch (error) { setWalletError(friendlyError(error, 'Could not connect to your wallet. Unlock it and try again.')); }
   };
 
   const signForWatch = async () => {
@@ -643,7 +667,7 @@ function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showTo
       setSyncMessage('Wallet signature verified. Synced Exit Watch is now active for this session.');
       showToast('Synced Exit Watch enabled');
     } catch (error) {
-      setWalletError(error instanceof Error ? error.message : 'Signing was rejected or could not be verified.');
+      setWalletError(friendlyError(error, 'Could not verify wallet signature. Unlock your wallet and try again.'));
     } finally { setSigning(false); }
   };
 
@@ -655,8 +679,8 @@ function PositionsScreen({ watchSession, onVerifiedSession, onReviewSwap, showTo
           <View style={styles.walletGlyph}><Text style={styles.walletGlyphText}>◈</Text></View>
           <Text style={styles.walletTitle}>Connect your Solana wallet</Text>
           <Text style={styles.walletDescription}>Outway reads your public address and supported token accounts. Connection does not give the app custody or permission to move funds.</Text>
-          <Pressable onPress={connectWallet} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Connect with MWA  ↗</Text></Pressable>
-          <Text style={styles.mutedCenter}>Works with an MWA-compatible wallet on Android. A custom development build is required.</Text>
+          <Pressable onPress={connectWallet} style={styles.fullWidthPrimaryButton}><Text style={styles.primaryButtonText}>Connect with MWA  ↗</Text></Pressable>
+          <Text style={styles.mutedCenter}>Works with Phantom or Solflare on Android. Tip: unlock your wallet first for the smoothest popup.</Text>
         </Panel>
       ) : (
         <>
@@ -703,7 +727,7 @@ function PositionHolding({ holding, onReviewSwap }: { holding: Portfolio['holdin
       if (amountAtomic === '0') throw new Error('This portion is too small to represent in the token’s atomic units.');
       setQuote(await api.quote(holding.mint, SOL_MINT, amountAtomic));
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Could not retrieve an exit quote.');
+      setError(friendlyError(requestError, 'Could not fetch an exit quote right now. Please try again.'));
     } finally { setLoading(false); }
   };
   return (
@@ -774,7 +798,7 @@ function WatchScreen({ watches, syncedWatches, observations, watchSession, expoP
       const triggered = res.results.filter((r) => r.triggered).length;
       showToast(triggered ? `${triggered} threshold alert(s) recorded` : `Checked ${res.count} synced watch(es)`);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Threshold check failed');
+      showToast(friendlyError(error, 'Could not check watch thresholds right now.'));
     } finally { setEvaluating(false); }
   };
 
@@ -902,7 +926,7 @@ function ReviewSwapModal({ draft, onClose, onAddActivity, showToast }: {
       if (execResult.status === 'confirmed') showToast('Swap confirmed on Solana');
     } catch (err) {
       setStage('error');
-      setErrorText(err instanceof Error ? err.message : 'Swap was cancelled or failed.');
+      setErrorText(friendlyError(err, 'Swap was cancelled or could not be completed. No funds were moved automatically.'));
     }
   };
 
@@ -943,7 +967,7 @@ function ReviewSwapModal({ draft, onClose, onAddActivity, showToast }: {
           )}
 
           {stage !== 'done' && (
-            <Pressable onPress={approveInWallet} disabled={busy} style={[styles.primaryButton, busy && styles.disabledButton]}>
+            <Pressable onPress={approveInWallet} disabled={busy} style={[styles.fullWidthPrimaryButton, busy && styles.disabledButton]}>
               {busy ? <ActivityIndicator color={theme.bg} size="small" /> : <Text style={styles.primaryButtonText}>Open in wallet to approve  ↗</Text>}
             </Pressable>
           )}
@@ -977,7 +1001,7 @@ function ScannerModal({ visible, onClose, onScanned }: { visible: boolean; onClo
         {permission?.granted ? (
           <View style={styles.cameraFrame}><CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={handled ? undefined : ({ data }) => { setHandled(true); onScanned(data); }} /><View style={styles.scanGuide} /><Text style={styles.cameraHint}>Place a token mint QR inside the frame</Text></View>
         ) : (
-          <View style={styles.cameraPermission}><Text style={styles.cameraPermissionIcon}>▦</Text><Text style={styles.walletTitle}>Camera permission needed</Text><Text style={styles.helperText}>Allow camera access only to scan a QR. You can still paste a mint address manually.</Text><Pressable onPress={requestPermission} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Allow camera</Text></Pressable></View>
+          <View style={styles.cameraPermission}><Text style={styles.cameraPermissionIcon}>▦</Text><Text style={styles.walletTitle}>Camera permission needed</Text><Text style={styles.helperText}>Allow camera access only to scan a QR. You can still paste a mint address manually.</Text><Pressable onPress={requestPermission} style={styles.fullWidthPrimaryButton}><Text style={styles.primaryButtonText}>Allow camera</Text></Pressable></View>
         )}
       </View>
     </Modal>
@@ -1063,7 +1087,7 @@ const styles = StyleSheet.create({
   sectionHeadRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, panelEyebrow: { color: theme.accent, fontSize: 8, letterSpacing: 1.45, fontWeight: '800' }, panelTitle: { color: theme.text, fontSize: 16, fontWeight: '700', marginTop: 5, letterSpacing: -0.2 },
   networkPill: { color: theme.blue, fontSize: 8, letterSpacing: 1, fontWeight: '800', paddingHorizontal: 8, paddingVertical: 6, backgroundColor: 'rgba(138,168,255,0.09)', borderRadius: 6 },
   mintInput: { marginTop: 16, backgroundColor: '#0B1118', color: theme.text, borderWidth: 1, borderColor: 'rgba(177,198,217,0.17)', borderRadius: 10, height: 52, paddingHorizontal: 13, fontSize: 12, letterSpacing: 0.15 },
-  inputActions: { flexDirection: 'row', gap: 9, marginTop: 10 }, secondaryButton: { borderWidth: 1, borderColor: theme.border, borderRadius: 10, paddingHorizontal: 14, height: 46, justifyContent: 'center' }, secondaryButtonText: { color: theme.text, fontSize: 12, fontWeight: '700' }, primaryButton: { flex: 1, height: 46, borderRadius: 10, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15 }, primaryButtonText: { color: '#10160A', fontSize: 12, fontWeight: '900', letterSpacing: 0.15 }, disabledButton: { opacity: 0.55 }, helperText: { color: theme.muted, fontSize: 11, lineHeight: 17 },
+  inputActions: { flexDirection: 'row', gap: 9, marginTop: 10 }, secondaryButton: { borderWidth: 1, borderColor: theme.border, borderRadius: 10, paddingHorizontal: 14, height: 46, justifyContent: 'center' }, secondaryButtonText: { color: theme.text, fontSize: 12, fontWeight: '700' }, primaryButton: { flex: 1, height: 46, borderRadius: 10, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15 }, fullWidthPrimaryButton: { width: '100%', height: 46, borderRadius: 10, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15 }, primaryButtonText: { color: '#10160A', fontSize: 12, fontWeight: '900', letterSpacing: 0.15 }, disabledButton: { opacity: 0.55 }, helperText: { color: theme.muted, fontSize: 11, lineHeight: 17 },
   panelFootnote: { color: theme.subtle, fontSize: 9 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 7 }, sectionHeadingMeta: { color: theme.subtle, fontSize: 9 },
   tokenCard: { padding: 15 }, tokenTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 11 }, tokenGlyph: { width: 40, height: 40, borderRadius: 13, backgroundColor: '#1B2A21', borderWidth: 1, borderColor: 'rgba(199,243,107,0.22)', alignItems: 'center', justifyContent: 'center' }, tokenGlyphText: { color: theme.accent, fontWeight: '900', fontSize: 18 }, tokenTitleBlock: { flex: 1 }, tokenName: { color: theme.text, fontSize: 16, fontWeight: '800' }, tokenSymbol: { color: theme.muted, fontSize: 10, letterSpacing: 1, marginTop: 3 },
