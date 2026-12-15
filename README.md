@@ -6,6 +6,9 @@ Most Solana traders check a token's ticker, chart, and hype before buying, then 
 
 Outway does not invent a "safety score," promise that a token is legitimate, or guarantee a future fill. It separates raw evidence by source so you can make your own call.
 
+- **Installable Android APK (`versionCode: 2`):** https://expo.dev/accounts/thewebwizard00/projects/outway-seeker/builds/4332a3ce-2fef-47ab-90fc-92857ae4fb09
+- **Live Backend Health Check:** https://outway-production.up.railway.app/health
+
 ---
 
 ## Why Outway exists
